@@ -78,6 +78,20 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/prompts/latest').json['id'],result.json['id'])
         self.assertEqual(self.client.get('/api/slides/not-an-id').status_code,400)
 
+    def test_cross_site_navigation_only_opens_viewer_document(self):
+        navigation = {'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate',
+                      'Sec-Fetch-Dest': 'document'}
+        with self.client.get('/', headers=navigation) as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(b'MicroWorld', response.data)
+        self.assertEqual(self.client.get('/api/slides', headers=navigation).status_code, 403)
+        self.assertEqual(self.client.get(f'/api/slides/{self.sid}/overview.jpg', headers=navigation).status_code, 403)
+        self.assertEqual(self.client.get('/', headers={**navigation, 'Sec-Fetch-Dest': 'iframe'}).status_code, 403)
+        self.assertEqual(self.client.get('/', headers={**navigation, 'Origin': 'https://other.example'}).status_code, 403)
+        self.assertEqual(self.client.post('/api/slides', headers={**navigation, **self.headers}).status_code, 403)
+        self.assertEqual(self.client.get('/', headers=navigation,
+                                        environ_overrides={'SERVER_PORT': '8771'}).status_code, 403)
+
     def test_custom_agent_port_only_exposes_restricted_routes(self):
         app = create_app(self.store.root, agent_port=18768)
         client = app.test_client()

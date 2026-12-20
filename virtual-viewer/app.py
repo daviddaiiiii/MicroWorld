@@ -112,7 +112,13 @@ def create_app(root=DEFAULT_DATA, *, agent_port=None):
         origin = request.headers.get('Origin')
         if origin and origin != request.host_url.rstrip('/'):
             return jsonify(error='Cross-origin access is disabled'), 403
-        if request.headers.get('Sec-Fetch-Site') == 'cross-site':
+        # A user can follow a link to the public viewer shell from another site.
+        # The document contains no slide pixels or records. All API and image
+        # requests remain subject to the same-origin checks.
+        viewer_navigation = (request.method == 'GET' and request.path == '/' and
+                             request.headers.get('Sec-Fetch-Mode') == 'navigate' and
+                             request.headers.get('Sec-Fetch-Dest') == 'document')
+        if request.headers.get('Sec-Fetch-Site') == 'cross-site' and not viewer_navigation:
             return jsonify(error='Cross-site access is disabled'), 403
         if request.method == 'POST' and request.headers.get('X-OpenMHS-Client') != 'virtual-viewer':
             return jsonify(error='Missing local client header'), 403
