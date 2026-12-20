@@ -1,0 +1,8 @@
+{
+  "name": "openmhs-virtual-viewer",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Local, hardware-independent OpenMHS slide viewer",
+  "dependencies": {"openseadragon": "5.0.1"},
+  "devDependencies": {"@playwright/test": "^1.56.1"}
+}

@@ -4,6 +4,8 @@ import Observation
 @MainActor @Observable
 final class DeviceStore {
     let runtime = Runtime()
+    let virtualViewer = VirtualViewerRuntime()
+    var showingVirtualSlides = false
     var onlineIDs: Set<String> = []
     var slideLink: SlideLink?
     private var pendingSlide: SlideLink?
@@ -33,6 +35,17 @@ final class DeviceStore {
 
     var candidate: Device? { devices.first { $0.id == selected } }
     var working: Bool { switching || searching }
+    var canOpenPhysicalAgent: Bool { connection != nil && !showingVirtualSlides }
+
+    func selectPhysicalTab(_ tab: ToolTab) {
+        showingVirtualSlides = false
+        self.tab = tab
+    }
+
+    func selectVirtualSlides() {
+        showingVirtualSlides = true
+        Task { await virtualViewer.start() }
+    }
 
     private var knownFile: URL {
         runtime.root.appendingPathComponent("State/known-devices.json")
@@ -135,7 +148,7 @@ final class DeviceStore {
             let next = try await runtime.connect(device, to: address, takeover: takeover)
             connection = next
             selected = device.id
-            tab = device.openmhs ? .observe : .navigate
+            selectPhysicalTab(device.openmhs ? .observe : .navigate)
         } catch {
             message = error.localizedDescription
         }
@@ -207,11 +220,15 @@ final class DeviceStore {
         }
         guard connection?.id == link.deviceID, !switching, latestSlideRequest == link.requestID else { return }
         message = ""
-        tab = .observe
+        selectPhysicalTab(.observe)
         slideLink = link
     }
 
     func openWorkspace() {
+        if showingVirtualSlides {
+            virtualViewer.openWorkspace()
+            return
+        }
         let url = connection?.workspace ?? runtime.root.appendingPathComponent("Workspace")
         NSWorkspace.shared.open(url)
     }
@@ -222,6 +239,7 @@ final class DeviceStore {
     }
 
     func openCodex() {
+        guard canOpenPhysicalAgent else { return }
         NSWorkspace.shared.open(runtime.root.appendingPathComponent("Open Codex.command"))
     }
 }

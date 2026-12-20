@@ -68,6 +68,10 @@ Switch between the individual **Tiles** and the registered **Slide**. Inspect an
 
 The MCP session is tied to the selected microscope. After switching devices, start a new session. Analysis and conversation use your existing Codex environment. Segmentation and counting are performed by the agent with tools appropriate to the sample.
 
+## Virtual slides (local preview)
+
+MicroWorld on macOS includes a **Virtual Slides** workspace alongside the physical microscope tools. Select it in the sidebar and choose **Add slide** to open a whole-slide image, JPEG, or PNG. The workspace opens without connecting to a microscope. Use **Open in Browser** to access the same viewer at [http://127.0.0.1:18767/](http://127.0.0.1:18767/). You can also start the browser workspace independently with `./script/start_virtual_viewer.sh` or `Open Virtual Viewer.command`. See the [virtual viewer guide](virtual-viewer/README.md) for setup, storage and current analysis capabilities.
+
 ## Where it runs and where data goes
 
 ```mermaid

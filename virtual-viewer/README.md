@@ -1,0 +1,39 @@
+# MicroWorld Virtual Viewer
+
+The virtual viewer is a hardware-independent workspace for importing digital slides, navigating image pyramids, marking regions, and capturing calibrated fields into Agent Memory. The macOS application embeds this workspace directly in its existing SwiftUI interface, using the same MicroWorld theme as its other browser surfaces.
+
+## Start locally
+
+In the built macOS application, select **Virtual Slides** in the workspace sidebar. The local viewer starts automatically using the packaged runtime, or reuses an already-running viewer for the same workspace. **Open in Browser** opens the same slide library in a browser. If MicroWorld starts its own viewer process, the app stops that process when it quits.
+
+To run the viewer independently of the desktop application, use the launcher from the MicroWorld folder:
+
+```sh
+./script/start_virtual_viewer.sh
+```
+
+The first run installs the pinned Python and JavaScript dependencies. Python 3.10 or newer and Node.js with npm are required. Open [the viewer](http://127.0.0.1:18767/) in a browser, including the ChatGPT side panel. On macOS, `Open Virtual Viewer.command` also opens the URL in your default browser. Press Control-C in the launcher's terminal to stop the service.
+
+The human interface is on port 18767 and the restricted agent API is on 18768. Both bind to loopback and share one slide workspace. An alternate pair can be selected by setting `MICROWORLD_VIRTUAL_PORT` before launching. Keep the browser and agent ports separate.
+
+Select **Add slide** to import a single-file OpenSlide-compatible whole-slide image, JPEG, or PNG. Slide data, ROI history and captures remain on this computer under the ignored `virtual-viewer/data/` directory, or the directory selected with `MICROWORLD_VIRTUAL_DATA`. Imports preserve a source digest, image scale metadata and supplied provenance.
+
+## Agent and analysis boundary
+
+The human interface exposes display tiles and source previews. The agent endpoint only exposes selection geometry, captured memory, and the calibrated virtual camera controls. A move reveals geometry until a field has been captured. The agent cannot obtain raw source tiles from its endpoint.
+
+The included `mcp_server.py` is a virtual-only MCP bridge to the restricted API. This initial integration does not register the bridge automatically with the desktop agent or run pathology models. Result display retains the original OpenMHS run-verification checks. A source-scale record is required for calibrated captures when the slide does not provide MPP. Remote storage, GPU execution and the full pathology workflow are later integration steps.
+
+## Verification
+
+With the viewer dependencies installed, run the synthetic regression tests from this directory:
+
+```sh
+.venv/bin/python -m unittest test_viewer test_memory
+node --check static/app.js
+node --check static/memory.js
+node test_status_browser.cjs
+node test_memory_browser.cjs
+```
+
+The browser checks use isolated synthetic workspaces. See the root `NOTICE.md` for the viewer's OpenMHS origin.

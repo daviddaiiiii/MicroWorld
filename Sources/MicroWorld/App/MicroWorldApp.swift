@@ -38,14 +38,17 @@ struct MicroWorldApp: App {
                     .keyboardShortcut("r", modifiers: [.command, .shift])
                 Divider()
                 ForEach(Array(ToolTab.allCases.enumerated()), id: \.element) { item in
-                    Button(item.element.title) { store.tab = item.element }
+                    Button(item.element.title) { store.selectPhysicalTab(item.element) }
                         .keyboardShortcut(KeyEquivalent(Character(String(item.offset + 1))), modifiers: .command)
                 }
+                Button("Virtual Slides", action: store.selectVirtualSlides)
+                    .keyboardShortcut("6", modifiers: .command)
                 Divider()
                 Button("Open Workspace", action: store.openWorkspace)
                 Button("Open Conversation History", action: store.openHistory)
+                    .disabled(store.showingVirtualSlides)
                 Button("Open Codex", action: store.openCodex)
-                    .disabled(store.connection == nil)
+                    .disabled(!store.canOpenPhysicalAgent)
             }
         }
     }
@@ -77,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationWillTerminate(_ notification: Notification) {
         store?.runtime.terminate()
+        store?.virtualViewer.terminate()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
