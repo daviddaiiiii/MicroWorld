@@ -39,7 +39,7 @@ class MemoryTests(unittest.TestCase):
                 rendering.wait(timeout=5)
                 self.assertEqual(self.client.get(path).status_code,503)
                 self.assertEqual(self.memory.status(self.sid)['capture_count'],1)
-                with patch('app.SERVER_MODE',True), patch.dict('app.LOCAL_SETTINGS',{'storage_path':str(self.root),'additional_storage_roots':[]}):
+                with patch.dict(self.app.config,{'VIRTUAL_SERVER_MODE':True,'VIRTUAL_SERVER_SETTINGS':{'storage_path':str(self.root),'additional_storage_roots':[]}}):
                     self.assertEqual(self.client.get('/api/server-files').status_code,200)
             finally:
                 release.set()

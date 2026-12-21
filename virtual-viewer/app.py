@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import threading
 import uuid
 import webbrowser
@@ -17,6 +18,7 @@ from werkzeug.serving import make_server
 from store import Store, now
 from memory import AgentMemory
 from analysis_status import cases, result_file
+from server_connection import ServerConnection
 
 BASE = Path(__file__).resolve().parent
 from settings import SETTINGS as LOCAL_SETTINGS, SERVER_MODE, local_viewer_port
@@ -25,9 +27,14 @@ SUPPORTED_SLIDE_SUFFIXES = {'.tif', '.tiff', '.svs', '.ndpi', '.scn', '.vms', '.
 MAX_SERVER_LISTING = 500
 
 
-def create_app(root=DEFAULT_DATA, *, agent_port=None):
+def create_app(root=DEFAULT_DATA, *, agent_port=None, server_connection=None,
+               server_mode=None, server_settings=None):
     app = Flask(__name__, static_folder=str(BASE / 'static'))
-    restricted_port = str(agent_port if agent_port is not None else LOCAL_SETTINGS.get('agent_port', 8771))
+    deployment_mode = SERVER_MODE if server_mode is None else server_mode
+    deployment_settings = LOCAL_SETTINGS if server_settings is None else server_settings
+    app.config['VIRTUAL_SERVER_MODE'] = deployment_mode
+    app.config['VIRTUAL_SERVER_SETTINGS'] = deployment_settings
+    restricted_port = str(agent_port if agent_port is not None else deployment_settings.get('agent_port', 8771))
     app.config['MAX_CONTENT_LENGTH'] = 20 * 1024**3
     store = Store(root)
     workspace_id = hashlib.sha256(os.fsencode(store.root)).hexdigest()
@@ -38,12 +45,13 @@ def create_app(root=DEFAULT_DATA, *, agent_port=None):
     jobs = {}
 
     def server_storage_roots():
-        if not SERVER_MODE:
+        if not app.config['VIRTUAL_SERVER_MODE']:
             raise FileNotFoundError('Server-side file browsing is available only in server mode')
-        configured = LOCAL_SETTINGS.get('storage_path') or LOCAL_SETTINGS.get('server_workspace')
+        settings = app.config['VIRTUAL_SERVER_SETTINGS']
+        configured = settings.get('storage_path') or settings.get('server_workspace')
         if not configured:
             raise ValueError('Server storage is not configured')
-        configured_roots = [configured, *LOCAL_SETTINGS.get('additional_storage_roots', [])]
+        configured_roots = [configured, *settings.get('additional_storage_roots', [])]
         roots = []
         for value in configured_roots:
             try:
@@ -64,7 +72,7 @@ def create_app(root=DEFAULT_DATA, *, agent_port=None):
             raise ValueError('Choose a path inside server storage')
         root_path, allowed_roots = server_storage_roots()
         if location:
-            folders = LOCAL_SETTINGS.get('picker_folders', {})
+            folders = app.config['VIRTUAL_SERVER_SETTINGS'].get('picker_folders', {})
             if not isinstance(location, str) or location not in folders:
                 raise ValueError('Unknown shared folder')
             root_path = Path(folders[location]).resolve(strict=True)
@@ -104,7 +112,8 @@ def create_app(root=DEFAULT_DATA, *, agent_port=None):
         # The second listener is the restricted agent gateway. Original-image,
         # human UI, annotations and source-path endpoints are not mounted there.
         if str(request.environ.get('SERVER_PORT')) == restricted_port:
-            if not (request.path.startswith('/api/agent/') or request.path == '/api/health'):
+            if not (request.path.startswith(('/api/agent/', '/server/api/agent/')) or
+                    request.path in {'/api/health', '/server/api/health'}):
                 return jsonify(error='Agent access is limited to captured memory'), 403
         host = urlsplit('http://' + request.host).hostname
         if host not in {'localhost', '127.0.0.1', '::1'}:
@@ -146,6 +155,50 @@ def create_app(root=DEFAULT_DATA, *, agent_port=None):
     @app.get('/theme/icon.png')
     def icon():
         return send_from_directory(BASE.parent / 'Resources', 'MicroWorld-web.png')
+
+    @app.route('/api/server-connection', methods=['GET', 'POST'])
+    def connection_status():
+        if server_connection is None:
+            return jsonify(connected=False, state='disconnected', message='GPU server connection is unavailable in this viewer.'), 503
+        if request.method == 'GET':
+            return jsonify(server_connection.status())
+        data = request.get_json(silent=True)
+        action = data.get('action') if isinstance(data, dict) else None
+        if action == 'connect':
+            return jsonify(server_connection.connect())
+        if action == 'disconnect':
+            return jsonify(server_connection.disconnect())
+        raise ValueError('Choose connect or disconnect')
+
+    @app.route('/server/api/<path:route>', methods=['GET', 'POST'])
+    def server_proxy(route):
+        if server_connection is None:
+            return jsonify(error='GPU server connection is unavailable.'), 503
+        parts = route.split('/')
+        if any(part in {'', '.', '..'} for part in parts):
+            raise ValueError('Invalid server API path')
+        agent_request = parts[0] == 'agent' or str(request.environ.get('SERVER_PORT')) == restricted_port
+        if request.method == 'POST':
+            permitted = (parts[0] == 'agent' or route == 'server-import' or
+                         (parts[0] == 'slides' and len(parts) == 3 and parts[2] in {'activate', 'region'}) or
+                         (parts[0] == 'slides' and len(parts) == 4 and parts[2] in {'viewport', 'selection'} and parts[3] == 'user'))
+            if not permitted or not request.is_json:
+                raise PermissionError('This server operation is not available through MicroWorld.')
+            request.max_content_length = 1024 ** 2
+            body = request.get_data()
+        else:
+            permitted = (route in {'health', 'server-files'} or
+                         parts[0] in {'agent', 'slides', 'prompts', 'jobs'})
+            if not permitted:
+                raise PermissionError('This server endpoint is not available through MicroWorld.')
+            body = None
+        try:
+            code, headers, payload = server_connection.forward(route, request.method,
+                                                               request.query_string.decode('ascii'), body,
+                                                               agent=agent_request)
+        except ConnectionError as exc:
+            return jsonify(error=str(exc)), 503
+        return Response(payload, status=code, headers=headers)
 
     @app.get('/api/slides')
     def slides():
@@ -265,7 +318,7 @@ def create_app(root=DEFAULT_DATA, *, agent_port=None):
     @app.post('/api/slides/<sid>/activate')
     def activate(sid):
         state = store.activate(sid)
-        if SERVER_MODE: store.warm_overview(sid)
+        if app.config['VIRTUAL_SERVER_MODE']: store.warm_overview(sid)
         return jsonify(state)
 
     @app.get('/api/slides/<sid>/overview.jpg')
@@ -329,7 +382,7 @@ def create_app(root=DEFAULT_DATA, *, agent_port=None):
         query = request.args.get('q', '').strip().casefold()[:200]
         directories, files = [], []
         if not current and not location:
-            for label in LOCAL_SETTINGS.get('picker_folders', {}):
+            for label in app.config['VIRTUAL_SERVER_SETTINGS'].get('picker_folders', {}):
                 if query in label.casefold():
                     directories.append({'name': label, 'path': '', 'location': label})
         truncated = False
@@ -429,33 +482,44 @@ def create_app(root=DEFAULT_DATA, *, agent_port=None):
     def health():
         return jsonify(application='microworld_virtual_viewer', status='ready', source_kind='virtual_slide', hardware_control=False,
                        workspace_id=workspace_id,
-                       pathology_reporting='requires_verified_run', deployment_mode='server' if SERVER_MODE else 'local',
-                       storage_location='server' if SERVER_MODE else 'local',
+                       server_connection_available=server_connection is not None,
+                       pathology_reporting='requires_verified_run', deployment_mode='server' if app.config['VIRTUAL_SERVER_MODE'] else 'local',
+                       storage_location='server' if app.config['VIRTUAL_SERVER_MODE'] else 'local',
                        cache_bytes=store.cache_bytes, cache_limit=store.cache_limit)
     return app
 
 
 def serve_local(root, port, open_browser=False):
-    if not 1 <= port < 65535:
-        raise ValueError('Viewer port must leave room for the restricted agent connection')
+    if not 1 <= port <= 65532:
+        raise ValueError('Viewer port must leave room for its agent and GPU server forwards')
     agent_port = port + 1
-    app = create_app(root, agent_port=agent_port)
-    with make_server('127.0.0.1', port, app, threaded=True) as browser:
-        with make_server('127.0.0.1', agent_port, app, threaded=True) as agent:
-            agent_thread = threading.Thread(target=agent.serve_forever, daemon=True)
-            agent_thread.start()
-            url = f'http://127.0.0.1:{port}/'
-            print(f'MicroWorld Virtual Viewer: {url}', flush=True)
-            print(f'Restricted agent API: http://127.0.0.1:{agent_port}/', flush=True)
-            try:
-                if open_browser:
-                    webbrowser.open(url)
-                browser.serve_forever()
-            except KeyboardInterrupt:
-                pass
-            finally:
-                agent.shutdown()
-                agent_thread.join()
+    connection = ServerConnection(port + 2, port + 3)
+    app = create_app(root, agent_port=agent_port, server_connection=connection)
+
+    def interrupt(_signum, _frame):
+        raise KeyboardInterrupt
+
+    original_handler = signal.signal(signal.SIGTERM, interrupt)
+    try:
+        with make_server('127.0.0.1', port, app, threaded=True) as browser:
+            with make_server('127.0.0.1', agent_port, app, threaded=True) as agent:
+                agent_thread = threading.Thread(target=agent.serve_forever, daemon=True)
+                agent_thread.start()
+                url = f'http://127.0.0.1:{port}/'
+                print(f'MicroWorld Virtual Viewer: {url}', flush=True)
+                print(f'Restricted agent API: http://127.0.0.1:{agent_port}/', flush=True)
+                try:
+                    if open_browser:
+                        webbrowser.open(url)
+                    browser.serve_forever()
+                except KeyboardInterrupt:
+                    pass
+                finally:
+                    agent.shutdown()
+                    agent_thread.join()
+    finally:
+        connection.close()
+        signal.signal(signal.SIGTERM, original_handler)
 
 
 def main():

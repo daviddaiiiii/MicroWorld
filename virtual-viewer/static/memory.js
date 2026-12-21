@@ -1,7 +1,7 @@
 /* Human controls and live display; images always come from persisted captures. */
 let memoryState=null,memorySlide=null,memorySession=null,memoryBusy=false,memoryRevision=-1,memoryMosaicKey='',memoryCaptureId='';
 let memoryMapImage=null,memoryMapKey='',memoryMapLoadedKey='';
-const memoryUrl=sid=>`/api/agent/slides/${sid}`;
+const memoryUrl=sid=>workspacePath(`/api/agent/slides/${sid}`);
 // Busy previews retry independently so the slide and file picker stay interactive.
 function loadPreview(image,url,isCurrent) {
   let delay=3000;
@@ -118,4 +118,4 @@ $('scan-start').onclick=safe(async()=>{
 for(const action of ['pause','resume','cancel'])$('scan-'+action).onclick=safe(()=>memoryAction('/scan/'+action));
 $('memory-calibration').onsubmit=e=>{e.preventDefault();safe(()=>memoryAction('/memory',{mpp:[+$('mpp-x').value,+$('mpp-y').value],provenance:$('mpp-source').value}))();};
 $('memory-fit').onchange=()=>{memoryRevision=-1;refreshMemory();};
-setInterval(refreshMemory,500);
+setInterval(refreshMemory,serverWorkspace?1500:500);

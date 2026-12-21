@@ -11,7 +11,10 @@ if (new URLSearchParams(location.search).get('embedded') === '1') document.docum
 <header><div class="brand"><img src="/theme/icon.png" alt="" class="brand-icon"><strong>MicroWorld</strong><span class="divider"></span><span>Virtual Slides</span></div><small id="workspace-location">LOCAL WORKSPACE</small></header>
 <main>
  <aside class="library">
-  <div class="eyebrow">YOUR WORKSPACE</div><h2>Slide library</h2><p class="muted" id="library-location">Full slides, ready to explore.</p><div id="slides"></div>
+  <div class="eyebrow">YOUR WORKSPACE</div><h2>Slide library</h2>
+  <label id="workspace-source-row" class="workspace-source" hidden>Slide storage<select id="workspace-source"><option value="local">This Mac</option><option value="server">GPU server</option></select></label>
+  <div id="server-connection" class="server-connection" hidden><p id="server-connection-status" role="status" aria-live="polite">Connecting to the GPU server…</p><button id="server-connection-action" type="button">Disconnect</button></div>
+  <p class="muted" id="library-location">Full slides, ready to explore.</p><div id="slides"></div>
   <section><div class="eyebrow">LAYERS</div><label class="check"><input type="checkbox" id="annotations" checked> Dataset annotations</label><p class="hint">Supplied reference outlines. Not agent predictions.</p><label class="check"><input type="checkbox" id="agent-outline" checked> Agent viewing area</label></section>
   <section><div class="eyebrow">SAVED REGIONS</div><div id="history" class="history"><p class="hint">Draw a region to save it here.</p></div></section>
   <div class="local-note"><span class="dot"></span> <span id="service-location">Image service</span><br><small id="storage-location">Connecting to slide storage…</small></div>

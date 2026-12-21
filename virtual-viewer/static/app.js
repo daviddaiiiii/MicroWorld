@@ -1,5 +1,7 @@
 /* All durable geometry is level-0 pixels; display coordinates never leave this file. */
 const $ = id => document.getElementById(id);
+const serverWorkspace = new URLSearchParams(location.search).get('storage') === 'server';
+const workspacePath = path => serverWorkspace && path.startsWith('/api/') ? '/server'+path : path;
 let slide = null, selection = null, agentView = null, layers = [], mode = 'pan', start = null, draft = null;
 let generation = 0, viewportTimer, lastAgentStamp = '', saving = false;
 let agentPreviewRequest = null, agentPreviewUrl = null, agentPreviewStamp = '';
@@ -7,12 +9,13 @@ let serverMode = false, serverDirectory = '', serverSelected = null, serverBrows
 const viewer = OpenSeadragon({id:'viewer', prefixUrl:'/vendor/images/', showNavigationControl:false,
   showNavigator:true, navigatorPosition:'BOTTOM_RIGHT', navigatorSizeRatio:0.18,
   maxZoomPixelRatio:2, minZoomImageRatio:0.8, visibilityRatio:0.8,
-  animationTime:0.25, blendTime:0.1, imageLoaderLimit:12, maxImageCacheCount:512});
+  animationTime:0.25, blendTime:0.1, imageLoaderLimit:serverWorkspace?4:12, maxImageCacheCount:512});
 
-async function api(path, data) {
+async function requestJSON(path, data) {
   const r = await fetch(path, data === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json','X-OpenMHS-Client':'virtual-viewer'},body:JSON.stringify(data)});
   const v = await r.json(); if (!r.ok) throw new Error(v.error || r.statusText); return v;
 }
+const api = (path,data) => requestJSON(workspacePath(path),data);
 function status(text, error=false) { $('status').textContent=text; $('status').style.color=error?'#aa533a':'#47785a'; }
 function safe(fn) { return (...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>status(e.message,true)); }
 function resetAgentPreview() {
@@ -102,7 +105,7 @@ function redraw() {
 }
 function showSelection(p) {
   selection=p;$('selection-card').hidden=!p||p.selection_cleared;$('selection-empty').hidden=!!p&&!p.selection_cleared;
-  if(p&&!p.selection_cleared){$('roi-preview').src=`/api/prompts/${p.id}/roi.jpg`;const b=p.bounds_level0;$('roi-details').textContent=`${b[2].toLocaleString()} × ${b[3].toLocaleString()} source pixels · x ${b[0]}, y ${b[1]}\nSnapshot ${p.output_size.join(' × ')} px · saved automatically`;}
+  if(p&&!p.selection_cleared){$('roi-preview').src=workspacePath(`/api/prompts/${p.id}/roi.jpg`);const b=p.bounds_level0;$('roi-details').textContent=`${b[2].toLocaleString()} × ${b[3].toLocaleString()} source pixels · x ${b[0]}, y ${b[1]}\nSnapshot ${p.output_size.join(' × ')} px · saved automatically`;}
   redraw();
   refreshAnalysis().catch(e=>status(e.message,true));
 }
@@ -121,8 +124,8 @@ async function refreshAnalysis() {
     ? [...limitations,...steps].join(' ')||record.next_action : record.next_action;
   $('analysis-detail').textContent=`${record.task_scale} · ${record.analysis_scope.toUpperCase()} scope · ${record.run_id}`;
   if(record.result_verified){
-    $('analysis-links').hidden=false;$('analysis-overlay').href=record.overlay_url;
-    $('analysis-report').href=record.report_url??record.result_url;
+    $('analysis-links').hidden=false;$('analysis-overlay').href=workspacePath(record.overlay_url);
+    $('analysis-report').href=workspacePath(record.report_url??record.result_url);
     $('analysis-report').textContent=record.report_url?'Report':'Model result';
   }
 }
@@ -140,14 +143,15 @@ async function loadSlide(meta) {
   $('slide-title').textContent=meta.name;$('ready').textContent='READY';$('empty').hidden=true;
   $('provenance').textContent=JSON.stringify(meta.provenance,null,2);$('metadata').replaceChildren();
   for(const [k,v] of Object.entries({Size:`${meta.width.toLocaleString()} × ${meta.height.toLocaleString()}`,Levels:meta.levels.length,File:`${(meta.byte_size/1024**3).toFixed(2)} GiB`,Scale:meta.mpp[0]?`${meta.mpp[0].toFixed(3)} µm/px`:'Unknown',SHA256:meta.sha256.slice(0,16)+'…'})){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=k;dd.textContent=v;$('metadata').append(dt,dd);}
-  viewer.open(`/api/slides/${meta.id}/slide.dzi`);
+  viewer.open(workspacePath(`/api/slides/${meta.id}/slide.dzi`));
   const sid=meta.id;const [ann,p]=await Promise.all([api(`/api/slides/${sid}/annotations`),api('/api/prompts/latest')]);if(slide.id!==sid)return;layers=ann.layers;showSelection(p);await history();
   for(const e of document.querySelectorAll('.slide-card'))e.classList.toggle('selected',e.dataset.id===sid);
   status('Slide ready. Explore, or drag a region with Select ROI.');
 }
 async function library(openId) {
   const data=await api('/api/slides');$('slides').replaceChildren();
-  for(const meta of data.slides){const b=document.createElement('button');b.className='slide-card';b.dataset.id=meta.id;const im=document.createElement('img');im.src=`/api/slides/${meta.id}/overview.jpg`;im.alt='Slide overview';const title=document.createElement('strong');title.textContent=meta.name;const detail=document.createElement('span');detail.textContent=`${(meta.byte_size/1024**3).toFixed(2)} GiB · ${meta.levels.length} levels`;b.append(im,title,detail);b.onclick=safe(()=>loadSlide(meta));$('slides').append(b);}
+  for(const meta of data.slides){const b=document.createElement('button');b.className='slide-card';b.dataset.id=meta.id;const im=document.createElement('img');im.loading='lazy';im.decoding='async';im.src=workspacePath(`/api/slides/${meta.id}/overview.jpg`);im.alt='Slide overview';const title=document.createElement('strong');title.textContent=meta.name;const detail=document.createElement('span');detail.textContent=`${(meta.byte_size/1024**3).toFixed(2)} GiB · ${meta.levels.length} levels`;b.append(im,title,detail);b.onclick=safe(()=>loadSlide(meta));$('slides').append(b);}
+  if(serverWorkspace&&!openId)return;
   const initial=data.slides.find(x=>x.id===(openId||data.active_slide_id))||data.slides[0];if(initial)await loadSlide(initial);
 }
 viewer.addHandler('open',redraw);viewer.addHandler('animation',redraw);viewer.addHandler('resize',redraw);
@@ -182,22 +186,71 @@ $('server-import').onclick=safe(async()=>{
     $('upload-dialog').close();$('server-source-url').value='';$('server-citation').value='';$('server-license').value='';
   }catch(error){$('server-progress').textContent=error.message;$('server-progress').style.color='#aa533a';$('server-import').disabled=false;document.querySelectorAll('.close-upload').forEach(button=>button.disabled=false);}
 });
-$('upload-form').onsubmit=e=>{e.preventDefault();const xhr=new XMLHttpRequest();xhr.open('POST','/api/upload');xhr.setRequestHeader('X-OpenMHS-Client','virtual-viewer');$('upload-submit').disabled=true;document.querySelectorAll('.close-upload').forEach(button=>button.disabled=true);
+$('upload-form').onsubmit=e=>{e.preventDefault();if(serverWorkspace)return;const xhr=new XMLHttpRequest();xhr.open('POST','/api/upload');xhr.setRequestHeader('X-OpenMHS-Client','virtual-viewer');$('upload-submit').disabled=true;document.querySelectorAll('.close-upload').forEach(button=>button.disabled=true);
   const done=()=>{$('upload-submit').disabled=false;document.querySelectorAll('.close-upload').forEach(button=>button.disabled=false)};
   xhr.upload.onprogress=e=>{$('upload-progress').textContent=e.lengthComputable?`Uploading to workspace… ${Math.round(100*e.loaded/e.total)}%`:'Uploading to workspace…'};
   xhr.onerror=()=>{$('upload-progress').textContent='Upload interrupted. Please try again.';done()};
   xhr.onload=async()=>{try{const data=JSON.parse(xhr.responseText);if(xhr.status!==202)throw Error(data.error);$('upload-progress').textContent='Verifying source and preparing overview…';const j=await waitForIndex(data.job_id);await library(j.slide_id);$('upload-dialog').close();$('upload-form').reset();}catch(e){$('upload-progress').textContent=e.message}finally{done()}};
   xhr.send(new FormData($('upload-form')));
 };
-async function boot() {
-  const health = await api('/api/health');
+async function configureWorkspace(health) {
   const remote = health.deployment_mode === 'server';serverMode=remote;$('source-server').hidden=!remote;
+  $('source-local').hidden=serverWorkspace;
   $('workspace-location').textContent = remote ? 'SERVER WORKSPACE' : 'LOCAL WORKSPACE';
   $('local-upload-description').textContent = remote ? 'Upload a single-file WSI, JPEG, or PNG from this Mac to the server workspace.' : 'Upload a single-file WSI, JPEG, or PNG from this Mac to this local workspace.';
   $('upload-submit').textContent = remote ? 'Upload to server' : 'Upload slide';
   $('library-location').textContent = remote ? 'Full slides, streamed from the server.' : 'Full slides, served from this Mac.';
   $('service-location').textContent = remote ? 'Server image service' : 'Local image service';
   $('storage-location').textContent = remote ? 'Slides and analysis stay on the server.' : 'Source files stay on this computer.';
-  await library();
+  await library(slide?.id);
+}
+let serverLoaded=false,connectionPolling=false;
+async function refreshConnection() {
+  if(connectionPolling)return;
+  connectionPolling=true;
+  try {
+    const connection=await requestJSON('/api/server-connection');
+    $('server-connection-status').textContent=connection.message;
+    $('server-connection-action').textContent=connection.state==='disconnected'?'Connect':'Disconnect';
+    $('open-upload').disabled=!connection.connected||!serverLoaded;
+    if(connection.connected && !serverLoaded){
+      status('Connected to the GPU server. Choose a server slide to begin.');
+      if(!slide)$('ready').textContent='No slide selected';
+      await configureWorkspace(await api('/api/health'));
+      serverLoaded=true;
+      $('open-upload').disabled=false;
+    }else if(!connection.connected){
+      serverLoaded=false;
+      $('ready').textContent=connection.state==='disconnected'?'Disconnected':'Connecting';
+      $('service-location').textContent='GPU server unavailable';
+      status(connection.message,connection.state==='reconnecting');
+    }
+  }finally{connectionPolling=false;}
+}
+$('server-connection-action').onclick=safe(async()=>{
+  const connection=await requestJSON('/api/server-connection');
+  await requestJSON('/api/server-connection',{action:connection.state==='disconnected'?'connect':'disconnect'});
+  await refreshConnection();
+});
+$('workspace-source').onchange=()=>{
+  const url=new URL(location.href);
+  if($('workspace-source').value==='server')url.searchParams.set('storage','server');
+  else url.searchParams.delete('storage');
+  location.assign(url.href);
+};
+async function boot() {
+  const health=await requestJSON('/api/health');
+  $('workspace-source-row').hidden=!health.server_connection_available&&!serverWorkspace;
+  $('workspace-source').value=serverWorkspace?'server':'local';
+  if(!serverWorkspace){await configureWorkspace(health);return;}
+  $('server-connection').hidden=false;
+  $('open-upload').disabled=true;
+  $('workspace-location').textContent='GPU SERVER WORKSPACE';
+  $('library-location').textContent='Server slides will appear after connecting.';
+  $('storage-location').textContent='Original slides stay on the GPU server.';
+  const connection=await requestJSON('/api/server-connection');
+  if(connection.state==='disconnected')await requestJSON('/api/server-connection',{action:'connect'});
+  await refreshConnection();
+  setInterval(safe(refreshConnection),2000);
 }
 boot().catch(e=>status('Cannot reach the viewer. Start Open Virtual Viewer.command to reconnect. '+e.message,true));

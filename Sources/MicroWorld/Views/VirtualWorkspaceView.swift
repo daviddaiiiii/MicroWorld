@@ -11,20 +11,21 @@ struct VirtualWorkspaceView: View {
                 Text("Virtual Slides").font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Label("Local workspace", systemImage: "internaldrive")
+                Label(runtime.browsingServer ? "GPU server workspace" : "Local workspace",
+                      systemImage: runtime.browsingServer ? "server.rack" : "internaldrive")
                     .font(.caption)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(.primary.opacity(0.06), in: Capsule())
                 Button("Open in Browser", systemImage: "arrow.up.right.square", action: runtime.openInBrowser)
                     .disabled(!runtime.isReady)
-                    .help("Open the same virtual slide workspace at http://127.0.0.1:18767/")
+                    .help("Open the active virtual slide workspace in your browser")
             }
             .padding(.horizontal, 18)
             .frame(height: 53)
             Divider()
             if runtime.isReady {
-                VirtualSlideWebView(url: VirtualViewerRuntime.embeddedURL)
+                VirtualSlideWebView(url: runtime.embeddedURL, onNavigate: runtime.didNavigate)
                     .accessibilityIdentifier("virtual-slide-viewer")
             } else {
                 VStack(spacing: 12) {
@@ -50,19 +51,31 @@ struct VirtualWorkspaceView: View {
 
 private struct VirtualSlideWebView: NSViewRepresentable {
     let url: URL
+    let onNavigate: (URL) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(onNavigate: onNavigate) }
 
     func makeNSView(context: Context) -> WKWebView {
         let view = WKWebView()
         view.uiDelegate = context.coordinator
+        view.navigationDelegate = context.coordinator
         view.load(URLRequest(url: url))
         return view
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKUIDelegate {
+    final class Coordinator: NSObject, WKUIDelegate, WKNavigationDelegate {
+        let onNavigate: (URL) -> Void
+
+        init(onNavigate: @escaping (URL) -> Void) {
+            self.onNavigate = onNavigate
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if let url = webView.url { onNavigate(url) }
+        }
+
         func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                      initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
             let panel = NSOpenPanel()

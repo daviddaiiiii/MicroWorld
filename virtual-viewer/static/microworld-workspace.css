@@ -40,6 +40,11 @@ button:focus-visible, input:focus-visible { outline-color: var(--mw-accent); }
 .segmented button.active { background: var(--mw-accent); color: var(--mw-accent-contrast); box-shadow: none; }
 .slide-card { background: var(--surface); border: 1px solid var(--line); }
 .slide-card.selected { background: color-mix(in srgb, var(--mw-accent) 15%, var(--surface)); border-color: var(--mw-accent); box-shadow: none; }
+.workspace-source { display: block; font-size: 11px; font-weight: 600; color: var(--mw-muted); margin: 12px 0; }
+.workspace-source select { width: 100%; margin-top: 5px; padding: 8px 6px; border: 1px solid var(--line); border-radius: 6px; color: var(--mw-ink); background: var(--surface); font: inherit; }
+.server-connection { padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+.server-connection p { margin: 0 0 8px; font-size: 11px; color: var(--mw-muted); overflow-wrap: anywhere; }
+.server-connection button { width: 100%; font-size: 11px; }
 .badge, .agent-readonly { background: var(--control); color: var(--mw-muted); }
 .toolbar { padding: 12px 0; }
 #stage { background: var(--canvas); border-color: var(--line); border-radius: 8px; }

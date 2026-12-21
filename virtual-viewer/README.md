@@ -18,22 +18,31 @@ The human interface is on port 18767 and the restricted agent API is on 18768. B
 
 Select **Add slide** to import a single-file OpenSlide-compatible whole-slide image, JPEG, or PNG. Slide data, ROI history and captures remain on this computer under the ignored `virtual-viewer/data/` directory, or the directory selected with `MICROWORLD_VIRTUAL_DATA`. Imports preserve a source digest, image scale metadata and supplied provenance.
 
+## GPU server slides
+
+In **Virtual Slides**, choose **GPU server** in the **Slide storage** control. The viewer checks the existing `openmhs-gpu` OpenSSH alias and its registered OpenMHS deployment at `~/.config/openmhs/viewer.json`. It establishes private forwards to the server's human viewer and restricted agent services, and reconnects if the connection is interrupted. SSH authentication and host verification use the existing local OpenSSH configuration.
+
+Once connected, select **Add slide → Choose from server** and browse the server's configured storage locations. Files are indexed on the GPU server and display tiles are streamed through the private connection. The server retains the original WSI, captures, selections and analysis records. The MicroWorld local library remains independent. Use **Disconnect** to stop MicroWorld's private SSH connection.
+
+The GPU server workspace can also be opened directly in the ChatGPT side panel at [http://127.0.0.1:18767/?storage=server](http://127.0.0.1:18767/?storage=server). MicroWorld uses ports 18769 and 18770 for its private SSH forwards, separate from the existing OpenMHS launcher. The same four-port block moves together when `MICROWORLD_VIRTUAL_PORT` is configured. An unavailable server is reported in the slide library and can be retried without changing the local workspace.
+
 ## Agent and analysis boundary
 
 The human interface exposes display tiles and source previews. The agent endpoint only exposes selection geometry, captured memory, and the calibrated virtual camera controls. A move reveals geometry until a field has been captured. The agent cannot obtain raw source tiles from its endpoint.
 
-The included `mcp_server.py` is a virtual-only MCP bridge to the restricted API. This initial integration does not register the bridge automatically with the desktop agent or run pathology models. Result display retains the original OpenMHS run-verification checks. A source-scale record is required for calibrated captures when the slide does not provide MPP. Remote storage, GPU execution and the full pathology workflow are later integration steps.
+The included `mcp_server.py` is a virtual-only MCP bridge to the restricted API. The server workspace's restricted endpoint is `http://127.0.0.1:18768/server` and can be selected explicitly with `MICROWORLD_VIRTUAL_AGENT_URL`. This integration does not register the bridge automatically with the desktop agent or run pathology models. Result display retains the original OpenMHS run-verification checks. A source-scale record is required for calibrated captures when the slide does not provide MPP. GPU model execution and the full pathology workflow are subsequent integration steps.
 
 ## Verification
 
 With the viewer dependencies installed, run the synthetic regression tests from this directory:
 
 ```sh
-.venv/bin/python -m unittest test_viewer test_memory
+.venv/bin/python -m unittest test_viewer test_memory test_server_workspace
 node --check static/app.js
 node --check static/memory.js
 node test_status_browser.cjs
 node test_memory_browser.cjs
+node test_server_browser.cjs
 ```
 
 The browser checks use isolated synthetic workspaces. See the root `NOTICE.md` for the viewer's OpenMHS origin.

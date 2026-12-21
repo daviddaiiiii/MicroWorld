@@ -72,6 +72,8 @@ The MCP session is tied to the selected microscope. After switching devices, sta
 
 MicroWorld on macOS includes a **Virtual Slides** workspace alongside the physical microscope tools. Select it in the sidebar and choose **Add slide** to open a whole-slide image, JPEG, or PNG. The workspace opens without connecting to a microscope. Use **Open in Browser** to access the same viewer at [http://127.0.0.1:18767/](http://127.0.0.1:18767/). You can also start the browser workspace independently with `./script/start_virtual_viewer.sh` or `Open Virtual Viewer.command`. See the [virtual viewer guide](virtual-viewer/README.md) for setup, storage and current analysis capabilities.
 
+Choose **GPU server** in the slide storage control to connect through the registered OpenMHS SSH deployment and browse server-resident slides. The originals remain on the server while MicroWorld streams display tiles.
+
 ## Where it runs and where data goes
 
 ```mermaid

@@ -6,13 +6,31 @@ import Observation
 final class VirtualViewerRuntime {
     static let browserURL = URL(string: "http://127.0.0.1:18767/")!
     static let agentURL = URL(string: "http://127.0.0.1:18768/")!
-    static let embeddedURL = URL(string: "http://127.0.0.1:18767/?embedded=1")!
 
     private let root = Bundle.main.bundleURL.deletingLastPathComponent()
     private var process: Process?
     var isReady = false
     var isStarting = false
     var errorMessage = ""
+    var browsingServer = false
+
+    private func workspaceURL(embedded: Bool) -> URL {
+        var components = URLComponents(url: Self.browserURL, resolvingAgainstBaseURL: false)!
+        var items: [URLQueryItem] = []
+        if embedded { items.append(URLQueryItem(name: "embedded", value: "1")) }
+        if browsingServer { items.append(URLQueryItem(name: "storage", value: "server")) }
+        components.queryItems = items.isEmpty ? nil : items
+        return components.url!
+    }
+
+    var embeddedURL: URL { workspaceURL(embedded: true) }
+
+    func didNavigate(to url: URL) {
+        guard url.scheme == Self.browserURL.scheme, url.host == Self.browserURL.host,
+              url.port == Self.browserURL.port else { return }
+        browsingServer = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .contains(where: { $0.name == "storage" && $0.value == "server" }) == true
+    }
 
     private var dataDirectory: URL {
         root.appendingPathComponent("virtual-viewer/data", isDirectory: true)
@@ -125,11 +143,12 @@ final class VirtualViewerRuntime {
     }
 
     func openInBrowser() {
-        NSWorkspace.shared.open(Self.browserURL)
+        NSWorkspace.shared.open(workspaceURL(embedded: false))
     }
 
     func openWorkspace() {
-        NSWorkspace.shared.open(dataDirectory)
+        if browsingServer { openInBrowser() }
+        else { NSWorkspace.shared.open(dataDirectory) }
     }
 
     func terminate() {

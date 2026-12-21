@@ -54,7 +54,7 @@ virtual_source="$virtual_resources/virtual-viewer"
 mkdir -p "$virtual_resources"/{Python,Resources,tools,pathology} \
   "$virtual_source/static" "$virtual_source/node_modules/openseadragon/build/openseadragon"
 rsync -a --exclude '__pycache__' --exclude '.complete' "$virtual_python/" "$virtual_resources/Python/"
-for file in app.py bundled_entry.py store.py memory.py settings.py analysis_status.py mcp_server.py; do
+for file in app.py bundled_entry.py store.py memory.py settings.py analysis_status.py mcp_server.py server_connection.py; do
   cp "$root/virtual-viewer/$file" "$virtual_source/"
 done
 rsync -a "$root/virtual-viewer/static/" "$virtual_source/static/"
