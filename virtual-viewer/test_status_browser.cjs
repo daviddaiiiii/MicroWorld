@@ -18,6 +18,10 @@ app=create_app(root/'data');store=app.store
 meta=store.ingest(image);sid=meta['id'];store.activate(sid)
 p=store.freeze(sid,[100,100,200,150])
 write_json(store.root/'runs/test_case/case_status.json',dict(run_id='test_case',slide_id=sid,prompt_id=p['id'],case_state='ACTIVE',model_status='blocked',result_verified=False,task_scale='tissue',analysis_scope='roi',next_action='Select a compatible tissue model. No prediction has run.',updated_at=now()))
+agent=store.freeze(sid,[100,100,100,100],actor='agent')
+session=app.memory.session(sid)
+write_json(store.root/'runs/agent_case/case_status.json',dict(run_id='agent_case',slide_id=sid,prompt_id=agent['id'],case_state='ACTIVE',model_status='blocked',result_verified=False,task_scale='nuclear',analysis_scope='roi',next_action='Agent region awaiting a model.',updated_at=now()))
+write_json(store.root/'runs/agent_case/source_record.json',dict(slide_id=sid,memory_session_id=session['id']))
 server=make_server('127.0.0.1',8768,app,threaded=True)
 print('ready',flush=True)
 server.serve_forever()
@@ -45,6 +49,9 @@ server.serve_forever()
   assert.equal(await page.locator('#analysis-links').isVisible(),false);
   await page.screenshot({path:'/private/tmp/openmhs-analysis-status.png',fullPage:true});
   await page.getByRole('button',{name:'Clear selection'}).click();
+  await page.waitForFunction(()=>document.querySelector('#analysis-detail').textContent.includes('Agent region'));
+  assert.match(await page.locator('#analysis-status').textContent(),/Agent region awaiting a model/);
+  await page.evaluate(async()=>{const sid=(await (await fetch('/api/slides')).json()).active_slide_id;await fetch(`/api/agent/slides/${sid}/memory/clear`,{method:'POST',headers:{'Content-Type':'application/json','X-OpenMHS-Client':'virtual-viewer'},body:'{}'});});
   await page.waitForFunction(()=>document.querySelector('#analysis-badge').textContent==='NO ANALYSIS FOR THIS ROI');
   assert.match(await page.locator('#analysis-detail').textContent(),/another selection/);
   await page.goto('http://127.0.0.1:8768/?embedded=1');
@@ -52,7 +59,7 @@ server.serve_forever()
   assert.equal(await page.locator('header').isVisible(),false);
   assert.equal(await page.getByRole('button',{name:'＋ Add slide'}).isVisible(),true);
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({passed:true,checks:['blocked case status','no unverified results','selection-specific status','no browser errors'],workspace:'isolated generated fixture'}));
+  console.log(JSON.stringify({passed:true,checks:['blocked case status','no unverified results','selection-specific status','agent region status scoped to current session','no browser errors'],workspace:'isolated generated fixture'}));
  } finally {
   if(browser)await browser.close();
   server.kill('SIGTERM');

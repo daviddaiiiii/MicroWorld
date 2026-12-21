@@ -47,7 +47,12 @@ async function refreshMemory(){
     $('move-roi').disabled=!state.calibrated||['queued','running'].includes(state.job?.state)||!selection;
     if(state.revision===memoryRevision)return;memoryRevision=state.revision;
     const job=state.job,busy=job&&['queued','running'].includes(job.state),locked=busy||['paused','planned','failed'].includes(job?.state);
-    document.querySelectorAll('[data-objective]').forEach(b=>{b.classList.toggle('active',+b.dataset.objective===state.objective);b.disabled=locked;});
+    const supported=state.profile?.objectives;
+    document.querySelectorAll('[data-objective]').forEach(b=>{
+      const objective=+b.dataset.objective,available=!Array.isArray(supported)||supported.includes(objective);
+      b.classList.toggle('active',objective===state.objective);b.disabled=locked||!available;
+      b.title=available?'':'Unavailable in the connected virtual camera';
+    });
     $('memory-calibration').hidden=state.calibrated;
     $('camera-scale').textContent=state.calibrated?`${state.objective}× · ${state.fov_um.map(v=>v.toFixed(1)).join(' × ')} µm · ${state.effective_mpp.map(v=>v.toFixed(3)).join(' × ')} µm/pixel${state.source_limited?' · source resolution limited':''}`:'Source scale required.';
     $('capture-field').disabled=!state.calibrated||busy;$('move-roi').disabled=!state.calibrated||busy||!selection;

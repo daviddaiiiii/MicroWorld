@@ -232,11 +232,8 @@ def create_app(root=DEFAULT_DATA, *, agent_port=None, server_connection=None,
 
     @app.get('/api/agent/slides/<sid>/analysis')
     def agent_analysis(sid):
-        from store import read_json
-        session=memory.session(sid);data=cases(store,sid)
-        data['cases']=[{k:v for k,v in record.items() if not k.endswith('_url')}
-                       for record in data['cases']
-                       if read_json(store.root/'runs'/record['run_id']/'source_record.json',{}).get('memory_session_id')==session['id']]
+        data=cases(store,sid,active_memory_only=True)
+        data['cases']=[{k:v for k,v in record.items() if not k.endswith('_url')} for record in data['cases']]
         return jsonify(data)
 
     @app.route('/api/agent/slides/<sid>/memory', methods=['GET','POST'])

@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from analysis_status import cases, result_file
 from settings import SETTINGS
-from slide_records import SlideRecords, read_json
+from slide_records import SlideRecords
 
 PORT = 8772
 STATUS = re.compile(r'/api/(agent/)?slides/([a-f0-9]{64})/analysis')
@@ -18,13 +18,10 @@ ARTIFACT = re.compile(r'/api/slides/([a-f0-9]{64})/analysis/([A-Za-z0-9_-]{1,100
 
 
 def status(records, sid, agent=False):
-    data = cases(records, sid)
+    data = cases(records, sid, active_memory_only=agent)
     if agent:
-        pointer = read_json(records.root / 'memory' / sid / 'current.json', {})
-        session_id = pointer.get('id')
         data['cases'] = [{key: value for key, value in record.items() if not key.endswith('_url')}
-                         for record in data['cases'] if session_id and read_json(
-                             records.root / 'runs' / record['run_id'] / 'source_record.json', {}).get('memory_session_id') == session_id]
+                         for record in data['cases']]
     return data
 
 

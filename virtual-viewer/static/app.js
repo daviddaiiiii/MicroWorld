@@ -113,7 +113,8 @@ async function refreshAnalysis() {
   if(!slide)return;const sid=slide.id,pid=selection?.id;
   const data=await api(`/api/slides/${sid}/analysis`);
   if(slide.id!==sid||selection?.id!==pid)return;
-  const record=data.cases.find(c=>c.matches_current_selection);
+  const record=data.cases.find(c=>c.matches_current_selection)??
+    (selection?.selection_cleared!==false?data.cases.find(c=>c.matches_current_agent_region):undefined);
   $('analysis-links').hidden=true;
   if(!record){$('analysis-badge').textContent='NO ANALYSIS FOR THIS ROI';$('analysis-status').textContent='Verified model results will appear here.';$('analysis-detail').textContent=data.cases.length?'Earlier analysis belongs to another selection.':'';return;}
   $('analysis-badge').textContent=record.result_verified?'MODEL RESULT':record.model_status==='blocked'?'MODEL NEEDED':record.case_state.replaceAll('_',' ');
@@ -122,7 +123,7 @@ async function refreshAnalysis() {
   const steps=improvement?.next_steps??[];
   $('analysis-status').textContent=record.result_verified&&improvement
     ? [...limitations,...steps].join(' ')||record.next_action : record.next_action;
-  $('analysis-detail').textContent=`${record.task_scale} · ${record.analysis_scope.toUpperCase()} scope · ${record.run_id}`;
+  $('analysis-detail').textContent=`${record.matches_current_agent_region?'Agent region · ':''}${record.task_scale} · ${record.analysis_scope.toUpperCase()} scope · ${record.run_id}`;
   if(record.result_verified){
     $('analysis-links').hidden=false;$('analysis-overlay').href=workspacePath(record.overlay_url);
     $('analysis-report').href=workspacePath(record.report_url??record.result_url);

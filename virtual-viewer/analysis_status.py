@@ -18,11 +18,11 @@ from pathology_method_gate import improvement_summary
 from pathology_virtual import safe_file
 
 
-def verified(run, fresh=False):
+def verification(run, fresh=False):
     try:
         with VERIFY_LOCK:
             if fresh:
-                return _check(run)
+                return _check(run), None
             # Shared filesystems may coarsen timestamps. Hash small control files
             # as well; bound status caching to 60s even for unchanged large files.
             signature=[]
@@ -34,12 +34,18 @@ def verified(run, fresh=False):
                                   stat.st_mtime_ns,stat.st_ctime_ns,content))
             return _verified(str(run.resolve()), tuple(signature), int(time.monotonic()//60))
     except OSError:
-        return False
+        return False, None
+
+
+def verified(run, fresh=False):
+    return verification(run, fresh)[0]
 
 
 @lru_cache(maxsize=32)
 def _verified(run_path, signature, interval):
-    return _check(Path(run_path))
+    run=Path(run_path)
+    passed=_check(run)
+    return passed, improvement_summary(run) if passed else None
 
 
 def _check(run):
@@ -50,10 +56,11 @@ def _check(run):
         return False
 
 
-def cases(store,sid):
+def cases(store,sid,*,active_memory_only=False):
     store.meta(sid)
     latest=store.latest()
     pid=latest.get('id') if latest.get('slide_id')==sid and not latest.get('selection_cleared') else None
+    active_session=read_json(store.root/'memory'/sid/'current.json',{}).get('id')
     records=[]
     for path in (store.root/'runs').glob('*/case_status.json'):
         if path.is_symlink() or not path.resolve().is_relative_to((store.root/'runs').resolve()):continue
@@ -62,13 +69,33 @@ def cases(store,sid):
         if not isinstance(record,dict) or record.get('slide_id')!=sid or record.get('run_id')!=path.parent.name:continue
         public={k:record.get(k) for k in ('run_id','case_state','slide_id','prompt_id','task_scale','analysis_scope','model_status','next_action','updated_at')}
         public['matches_current_selection']=pid is not None and record.get('prompt_id')==pid
-        public['result_verified']=verified(path.parent)
-        if public['result_verified']:
-            public['improvement']=improvement_summary(path.parent)
-            prefix='/api/slides/'+sid+'/analysis/'+record['run_id']
-            public.update(overlay_url=prefix+'/overlay',result_url=prefix+'/result')
-            if (read_json(path.parent/'pathology_manifest.json').get('artifacts') or {}).get('report'):
-                public['report_url']=prefix+'/report'
+        public['matches_current_agent_region']=False
+        matches_memory=False
+        if active_session:
+            try:
+                source=read_json(path.parent/'source_record.json',{})
+                matches_memory=source.get('memory_session_id')==active_session and source.get('slide_id')==sid
+                if matches_memory and pid is None:
+                    prompt=store.prompt(record['prompt_id'])
+                    public['matches_current_agent_region']=(prompt.get('slide_id')==sid and
+                        prompt.get('actor')=='agent' and prompt.get('selection_cleared') is False)
+            except (ValueError, OSError, KeyError, TypeError):
+                pass
+        if active_memory_only and not matches_memory:
+            continue
+        # Historical runs still have metadata, but hashing their model weights
+        # during every current-selection refresh blocks interactive results.
+        relevant=public['matches_current_selection'] or public['matches_current_agent_region'] or active_memory_only
+        public['result_verified']=False
+        public['verification_deferred']=not relevant and record.get('result_verified') is True
+        if relevant and record.get('result_verified') is not False:
+            public['result_verified'], improvement=verification(path.parent)
+            if public['result_verified']:
+                public['improvement']=improvement
+                prefix='/api/slides/'+sid+'/analysis/'+record['run_id']
+                public.update(overlay_url=prefix+'/overlay',result_url=prefix+'/result')
+                if (read_json(path.parent/'pathology_manifest.json').get('artifacts') or {}).get('report'):
+                    public['report_url']=prefix+'/report'
         records.append(public)
     records.sort(key=lambda r:r.get('updated_at') or '',reverse=True)
     return {'current_prompt_id':pid,'cases':records}

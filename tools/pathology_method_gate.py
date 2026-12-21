@@ -7,6 +7,7 @@ Run readiness and output provenance are checked separately from performance.
 from __future__ import annotations
 import argparse, datetime as dt, fcntl, hashlib, json, math, os, shutil, sys
 from pathlib import Path
+from functools import lru_cache
 import subprocess
 
 DEFAULT_REGISTRY = Path(
@@ -19,9 +20,18 @@ class GateError(ValueError): pass
 def canonical(obj): return json.dumps(obj, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
 def digest(obj): return hashlib.sha256(canonical(obj)).hexdigest()
 def filehash(path):
+ path=Path(path).resolve();stat=path.stat()
+ identity=(stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns)
+ return _stable_filehash(str(path),identity)
+
+@lru_cache(maxsize=128)
+def _stable_filehash(path,identity):
  h=hashlib.sha256()
  with Path(path).open('rb') as f:
   for b in iter(lambda:f.read(8<<20), b''): h.update(b)
+ stat=Path(path).stat()
+ if (stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,stat.st_ctime_ns)!=identity:
+  raise GateError('Evidence changed during digest verification')
  return h.hexdigest()
 def need(condition, message):
  if not condition: raise GateError(message)
