@@ -1,35 +1,18 @@
 """Additional evidence checks for virtual sources; physical QC is unchanged."""
-import hashlib
 import json
 import math
 import re
-from functools import lru_cache
 from pathlib import Path
 from datetime import datetime, timezone
 from pathology_setup import validate_virtual_metadata
+from pathology_filehash import stable_filehash
 
 SHA = re.compile(r'^[a-f0-9]{64}$')
 MEMORY_REQUIRED_FROM = datetime(2026,11,12,11,58,36,tzinfo=timezone.utc)
 
 
 def sha256(path):
-    path = Path(path).resolve()
-    stat = path.stat()
-    identity = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-    return _stable_digest(str(path), identity)
-
-
-@lru_cache(maxsize=128)
-def _stable_digest(path, identity):
-    """Avoid rehashing immutable WSIs on every UI poll; invalidate on file changes."""
-    h = hashlib.sha256()
-    with Path(path).open('rb') as f:
-        for block in iter(lambda: f.read(8 * 1024 * 1024), b''):
-            h.update(block)
-    stat = Path(path).stat()
-    if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns) != identity:
-        raise ValueError('Source changed during digest verification')
-    return h.hexdigest()
+    return stable_filehash(path)
 
 
 def safe_file(root, value):
