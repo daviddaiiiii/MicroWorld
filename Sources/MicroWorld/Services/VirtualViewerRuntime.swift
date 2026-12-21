@@ -84,6 +84,7 @@ final class VirtualViewerRuntime {
         defer { isStarting = false }
         do {
             try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true)
+            configureAgentProject()
             if try await serviceIsReady() {
                 isReady = true
                 return
@@ -140,6 +141,23 @@ final class VirtualViewerRuntime {
             isReady = false
             errorMessage = error.localizedDescription
         }
+    }
+
+    private func configureAgentProject() {
+        let resources = Bundle.main.resourceURL!
+        let command = Process()
+        command.executableURL = resources.appendingPathComponent("Python/bin/python3")
+        command.arguments = ["-E", "-s", "-B", resources.appendingPathComponent("Runtime/virtual_agent.py").path,
+                             root.path, "configure"]
+        command.standardOutput = FileHandle.nullDevice
+        command.standardError = FileHandle.nullDevice
+        try? command.run()
+    }
+
+    func openCodex() {
+        guard isReady else { return }
+        let launcher = browsingServer ? "Open GPU Codex.command" : "Open Virtual Codex.command"
+        NSWorkspace.shared.open(root.appendingPathComponent(launcher))
     }
 
     func openInBrowser() {

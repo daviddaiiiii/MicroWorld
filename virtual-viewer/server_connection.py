@@ -1,5 +1,6 @@
 """Own a private SSH connection to the registered OpenMHS viewer deployment."""
 import json
+import re
 import subprocess
 import threading
 import time
@@ -11,6 +12,8 @@ from urllib.parse import quote
 SSH_ALIAS = 'openmhs-gpu'
 REMOTE_BROWSER_PORT = 8767
 REMOTE_AGENT_PORT = 8771
+REMOTE_ANALYSIS_PORT = 8772
+ANALYSIS_ROUTE = re.compile(r'(?:agent/)?slides/[a-f0-9]{64}/analysis(?:/[A-Za-z0-9_-]{1,100}/(?:overlay|report|result))?$')
 
 PREFLIGHT = '''import json, urllib.request
 from pathlib import Path
@@ -64,9 +67,10 @@ def ssh_error(stderr):
 
 
 class ServerConnection:
-    def __init__(self, browser_port, agent_port):
+    def __init__(self, browser_port, agent_port, analysis_port=None):
         self.browser_port = browser_port
         self.agent_port = agent_port
+        self.analysis_port = analysis_port
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread = None
@@ -165,9 +169,11 @@ class ServerConnection:
             return False
 
     def _tunnel(self):
-        process = self._spawn(['-N', '-o', 'ExitOnForwardFailure=yes',
-                               '-L', f'127.0.0.1:{self.browser_port}:127.0.0.1:{REMOTE_BROWSER_PORT}',
-                               '-L', f'127.0.0.1:{self.agent_port}:127.0.0.1:{REMOTE_AGENT_PORT}', SSH_ALIAS],
+        forwards = ['-L', f'127.0.0.1:{self.browser_port}:127.0.0.1:{REMOTE_BROWSER_PORT}',
+                    '-L', f'127.0.0.1:{self.agent_port}:127.0.0.1:{REMOTE_AGENT_PORT}']
+        if self.analysis_port is not None:
+            forwards.extend(['-L', f'127.0.0.1:{self.analysis_port}:127.0.0.1:{REMOTE_ANALYSIS_PORT}'])
+        process = self._spawn(['-N', '-o', 'ExitOnForwardFailure=yes', *forwards, SSH_ALIAS],
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.PIPE, text=True)
         try:
@@ -209,6 +215,10 @@ class ServerConnection:
         if not self.status()['connected']:
             raise ConnectionError('GPU server is not connected.')
         port = self.agent_port if agent else self.browser_port
+        if self.analysis_port is not None and ANALYSIS_ROUTE.fullmatch(route):
+            if method != 'GET' or (agent and not route.startswith('agent/')):
+                raise ConnectionError('Only the restricted pathology results endpoint is available to the agent.')
+            port = self.analysis_port
         url = f'http://127.0.0.1:{port}/api/{quote(route, safe="/")}'
         if query:
             url += '?' + query

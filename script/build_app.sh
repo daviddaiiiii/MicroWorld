@@ -54,7 +54,7 @@ virtual_source="$virtual_resources/virtual-viewer"
 mkdir -p "$virtual_resources"/{Python,Resources,tools,pathology} \
   "$virtual_source/static" "$virtual_source/node_modules/openseadragon/build/openseadragon"
 rsync -a --exclude '__pycache__' --exclude '.complete' "$virtual_python/" "$virtual_resources/Python/"
-for file in app.py bundled_entry.py store.py memory.py settings.py analysis_status.py mcp_server.py server_connection.py; do
+for file in app.py bundled_entry.py store.py memory.py settings.py analysis_status.py mcp_server.py server_connection.py pipeline.py memory_export.py memory_worker.py remote.py collect.py pathology_server.py slide_records.py analysis_server.py; do
   cp "$root/virtual-viewer/$file" "$virtual_source/"
 done
 rsync -a "$root/virtual-viewer/static/" "$virtual_source/static/"
@@ -62,7 +62,12 @@ rsync -a "$root/virtual-viewer/node_modules/openseadragon/build/openseadragon/" 
   "$virtual_source/node_modules/openseadragon/build/openseadragon/"
 cp "$root/Resources/microworld.css" "$root/Resources/MicroWorld-web.png" "$virtual_resources/Resources/"
 cp "$root"/tools/pathology_*.py "$virtual_resources/tools/"
-cp "$root/pathology/CURRENT_CASE.template.md" "$virtual_resources/pathology/"
+cp "$root/AGENTS.md" "$virtual_resources/"
+for file in CURRENT_CASE.template.md main.md task.md harness.md virtual_scanning.md server.md microworld.md; do
+  cp "$root/pathology/$file" "$virtual_resources/pathology/"
+done
+rsync -a "$root/pathology/image_references/" "$virtual_resources/pathology/image_references/"
+rsync -a --exclude '__pycache__' "$root/tools/pathology_benchmark/" "$virtual_resources/tools/pathology_benchmark/"
 cp "$root/LICENSE" "$root/NOTICE.md" "$resources/Notices/"
 python3 "$root/script/app_icon.py" --app "$app"
 /usr/bin/xattr -cr "$app"

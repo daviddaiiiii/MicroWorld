@@ -14,3 +14,9 @@ node_modules/
 dist/
 .env
 .env.*
+
+# Pathology runtime state and private deployment settings
+/runs/
+pathology/server.local.md
+pathology/microscope.local.*
+virtual-viewer/server.local.md

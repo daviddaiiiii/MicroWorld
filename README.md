@@ -62,6 +62,9 @@ Switch between the individual **Tiles** and the registered **Slide**. Inspect an
 
 ## Use with Codex
 
+For virtual slide analysis, open **Virtual Slides**, choose **GPU server** or **This Mac**, and click **Open Codex**. The agent uses the matching restricted virtual MCP service, calibrated Agent Memory, and the OpenMHS pathology workflow. See [AGENTS.md](AGENTS.md) and [the MicroWorld pathology guide](pathology/microworld.md).
+
+
 1. Connect to a microscope with the MicroWorld Pi extensions installed. On macOS, choose **Open Codex** if the Codex CLI is installed. On either platform you can open the MicroWorld folder in a Codex client that loads project MCP settings.
 2. Ask Codex to **“Scan 2 × 2 and open the refined Slide.”** The MCP actions are `microworld_scan_2x2` and `microworld_scan_status`. Open the returned `microworld://slide/…` link in the app, or open the HTTP viewer link and choose **Open in MicroWorld**.
 3. Choose **Mark ROI** in the Slide, draw a target and wait for the selection confirmation. Return to the same conversation and ask Codex to inspect or quantify the region. The MCP action `microworld_get_slide_roi` returns the crop and its geometry.

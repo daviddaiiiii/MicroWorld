@@ -14,7 +14,7 @@ To run the viewer independently of the desktop application, use the launcher fro
 
 The first run installs the pinned Python and JavaScript dependencies. Python 3.10 or newer and Node.js with npm are required. Open [the viewer](http://127.0.0.1:18767/) in a browser, including the ChatGPT side panel. On macOS, `Open Virtual Viewer.command` also opens the URL in your default browser. Press Control-C in the launcher's terminal to stop the service.
 
-The human interface is on port 18767 and the restricted agent API is on 18768. Both bind to loopback and share one slide workspace. An alternate pair can be selected by setting `MICROWORLD_VIRTUAL_PORT` before launching. Keep the browser and agent ports separate.
+The human interface is on port 18767 and the restricted agent API is on 18768. The GPU server connection reserves ports 18769–18771 for private browser, agent and verified-results forwards. Both bind to loopback and share one slide workspace. An alternate pair can be selected by setting `MICROWORLD_VIRTUAL_PORT` before launching. Keep the browser and agent ports separate.
 
 Select **Add slide** to import a single-file OpenSlide-compatible whole-slide image, JPEG, or PNG. Slide data, ROI history and captures remain on this computer under the ignored `virtual-viewer/data/` directory, or the directory selected with `MICROWORLD_VIRTUAL_DATA`. Imports preserve a source digest, image scale metadata and supplied provenance.
 
@@ -30,7 +30,7 @@ The GPU server workspace can also be opened directly in the ChatGPT side panel a
 
 The human interface exposes display tiles and source previews. The agent endpoint only exposes selection geometry, captured memory, and the calibrated virtual camera controls. A move reveals geometry until a field has been captured. The agent cannot obtain raw source tiles from its endpoint.
 
-The included `mcp_server.py` is a virtual-only MCP bridge to the restricted API. The server workspace's restricted endpoint is `http://127.0.0.1:18768/server` and can be selected explicitly with `MICROWORLD_VIRTUAL_AGENT_URL`. This integration does not register the bridge automatically with the desktop agent or run pathology models. Result display retains the original OpenMHS run-verification checks. A source-scale record is required for calibrated captures when the slide does not provide MPP. GPU model execution and the full pathology workflow are subsequent integration steps.
+The included `mcp_server.py` is the virtual-only MCP bridge. MicroWorld registers `microworld_virtual_local` and `microworld_virtual_server` in the project. Each bridge is pinned to its storage and verifies its identity with `get_viewer_health`. Open Codex from the selected Virtual Slides workspace or configure the project using `python3 Runtime/virtual_agent.py "$PWD" configure` from the checkout root. Follow [AGENTS.md](../AGENTS.md) and the [MicroWorld pathology guide](../pathology/microworld.md) for intake, model selection, captured-memory export, GPU execution and verified result publication. A source-scale record is required for calibrated captures when the slide does not provide MPP.
 
 ## Verification
 

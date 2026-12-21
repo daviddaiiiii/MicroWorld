@@ -490,10 +490,10 @@ def create_app(root=DEFAULT_DATA, *, agent_port=None, server_connection=None,
 
 
 def serve_local(root, port, open_browser=False):
-    if not 1 <= port <= 65532:
+    if not 1 <= port <= 65531:
         raise ValueError('Viewer port must leave room for its agent and GPU server forwards')
     agent_port = port + 1
-    connection = ServerConnection(port + 2, port + 3)
+    connection = ServerConnection(port + 2, port + 3, port + 4)
     app = create_app(root, agent_port=agent_port, server_connection=connection)
 
     def interrupt(_signum, _frame):

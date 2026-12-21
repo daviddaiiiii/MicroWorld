@@ -16,6 +16,7 @@ from pathlib import Path
 import openslide
 from openslide.deepzoom import DeepZoomGenerator
 from settings import SERVER_MODE, SETTINGS
+from slide_records import SlideRecords, read_json
 from PIL import Image, ImageCms
 from defusedxml import ElementTree
 
@@ -40,19 +41,15 @@ def write_json(path, value):
     os.replace(temp, path)
 
 
-def read_json(path, default=None):
-    return json.loads(Path(path).read_text()) if Path(path).exists() else default
-
-
 def jpeg(image):
     out = io.BytesIO()
     image.convert('RGB').save(out, 'JPEG', quality=90, icc_profile=image.info.get('icc_profile'))
     return out.getvalue()
 
 
-class Store:
+class Store(SlideRecords):
     def __init__(self, root):
-        self.root = Path(root).expanduser().resolve()
+        super().__init__(root)
         for name in ('slides', 'prompts', 'incoming'):
             (self.root / name).mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
@@ -61,17 +58,6 @@ class Store:
         self.cache_bytes = 0
         self.warming = set()
         self.cache_limit = int(SETTINGS.get("tile_cache_mib", 256 if SERVER_MODE else 64)) * 1024 * 1024
-
-    def slide_dir(self, sid):
-        if len(sid) != 64 or any(c not in '0123456789abcdef' for c in sid):
-            raise ValueError('Invalid slide identifier')
-        return self.root / 'slides' / sid
-
-    def meta(self, sid):
-        value = read_json(self.slide_dir(sid) / 'manifest.json')
-        if value is None:
-            raise FileNotFoundError('Slide not found')
-        return value
 
     def catalog(self):
         return [read_json(p) for p in sorted((self.root / 'slides').glob('*/manifest.json'))]
@@ -250,9 +236,6 @@ class Store:
                     color_policy='embedded ICC to sRGB when present; otherwise source RGB')
         return jpeg(im), info
 
-    def state(self):
-        return read_json(self.root / 'session.json', {'active_slide_id': None})
-
     def activate(self, sid):
         self.meta(sid)
         with self.lock:
@@ -301,21 +284,6 @@ class Store:
             write_json(folder / 'prompt.json', record)
             write_json(self.slide_dir(sid) / (actor + '-selection.json'), {'id': record['id']})
             return record
-
-    def prompt(self, pid):
-        if len(pid) != 32 or any(c not in '0123456789abcdef' for c in pid):
-            raise ValueError('Invalid prompt identifier')
-        record = read_json(self.root / 'prompts' / pid / 'prompt.json')
-        if record is None:
-            raise FileNotFoundError('Prompt not found')
-        return record
-
-    def latest(self):
-        sid = self.state()['active_slide_id']
-        if not sid:
-            return {'selection_cleared': True, 'reason': 'No active slide'}
-        pointer = read_json(self.slide_dir(sid) / 'user-selection.json')
-        return self.prompt(pointer['id']) if pointer else {'slide_id': sid, 'selection_cleared': True}
 
     def history(self, sid):
         self.meta(sid)

@@ -19,7 +19,7 @@ def local_viewer_port():
         port = viewer_url.port if viewer_url.port is not None else DEFAULT_LOCAL_VIEWER_PORT
     else:
         port = int(override)
-    if not 1 <= port <= 65532:
+    if not 1 <= port <= 65531:
         raise ValueError('Viewer port must leave room for its agent and GPU server forwards')
     return port
 

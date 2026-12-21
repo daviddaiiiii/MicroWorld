@@ -1,5 +1,9 @@
 """Verify a local MicroWorld workspace can browse an isolated server workspace."""
+import json
+import os
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -51,6 +55,56 @@ class ServerFixture:
 
 
 class ServerWorkspaceTests(unittest.TestCase):
+    def test_storage_pinned_mcp_navigation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            fixture = ServerFixture(folder)
+            try:
+                sid = fixture.remote.store.ingest(fixture.source)['id']
+                fixture.remote.store.activate(sid)
+                fixture.remote.store.freeze(sid, [100, 100, 100, 100])
+                with socket.socket() as probe:
+                    probe.bind(('127.0.0.1', 0))
+                    port = probe.getsockname()[1]
+                gateway = create_app(Path(folder) / 'gateway-data', agent_port=port,
+                                     server_connection=fixture.connection, server_mode=False)
+                server = make_server('127.0.0.1', port, gateway, threaded=True)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    def run(mode, path, calls):
+                        env = {**os.environ, 'MICROWORLD_VIRTUAL_STORAGE': mode,
+                               'MICROWORLD_VIRTUAL_AGENT_URL': f'http://127.0.0.1:{port}{path}'}
+                        messages = [{'jsonrpc': '2.0', 'id': index, 'method': 'tools/call',
+                                     'params': {'name': name, 'arguments': args}}
+                                    for index, (name, args) in enumerate(calls)]
+                        result = subprocess.run([sys.executable, str(Path(__file__).with_name('mcp_server.py'))],
+                                                input=''.join(json.dumps(message)+'\n' for message in messages),
+                                                capture_output=True, text=True, env=env, check=True, timeout=40)
+                        return [json.loads(line)['result'] for line in result.stdout.splitlines()]
+
+                    calls = [('get_viewer_health', {}), ('list_virtual_slides', {}), ('get_latest_visual_prompt', {}),
+                             ('configure_agent_camera', {'slide_id': sid, 'mpp': [.5, .5], 'provenance': 'synthetic fixture'}),
+                             ('move_agent_stage', {'slide_id': sid, 'center': [150, 150]}),
+                             ('capture_agent_field', {'slide_id': sid}), ('get_agent_memory', {'slide_id': sid})]
+                    results = run('server', '/server', calls)
+                    self.assertTrue(all(not result.get('isError') for result in results), results[:5])
+                    self.assertEqual(json.loads(results[0]['content'][0]['text'])['storage_location'], 'server')
+                    self.assertEqual(json.loads(results[1]['content'][0]['text'])['active_slide_id'], sid)
+                    self.assertEqual(len(results[2]['content']), 1)
+                    self.assertEqual(len(results[4]['content']), 1)
+                    self.assertTrue(any(block['type'] == 'image' for block in results[5]['content']))
+                    self.assertEqual(json.loads(results[6]['content'][0]['text'])['slide_sha256'], sid)
+                    self.assertTrue(run('local', '/server', [('list_virtual_slides', {})])[0]['isError'])
+                    self.assertTrue(run('server', '', [('list_virtual_slides', {})])[0]['isError'])
+                    local = run('local', '', [('list_virtual_slides', {})])[0]
+                    self.assertEqual(json.loads(local['content'][0]['text'])['slides'], [])
+                finally:
+                    server.shutdown()
+                    thread.join()
+                    server.server_close()
+            finally:
+                fixture.close()
+
     def test_connection_retries_then_disconnects(self):
         connection = ServerConnection(18769, 18770)
         self.addCleanup(connection.close)

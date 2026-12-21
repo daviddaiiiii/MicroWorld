@@ -8,11 +8,25 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-from settings import viewer_agent_url
-BASE_URL = (os.environ.get('MICROWORLD_VIRTUAL_AGENT_URL') or viewer_agent_url()).rstrip('/')
-if urlsplit(BASE_URL).hostname not in {'localhost', '127.0.0.1', '::1'}:
-    raise RuntimeError('Virtual viewer bridge must connect to a local service')
-HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+from settings import SERVER_MODE, viewer_agent_url
+STORAGE = os.environ.get('MICROWORLD_VIRTUAL_STORAGE')
+if STORAGE not in {None, 'local', 'server'}:
+    raise RuntimeError('Choose local or server virtual storage')
+DEFAULT_URL = viewer_agent_url().rstrip('/')
+if STORAGE == 'server' and not SERVER_MODE:
+    DEFAULT_URL += '/server'
+BASE_URL = (os.environ.get('MICROWORLD_VIRTUAL_AGENT_URL') or DEFAULT_URL).rstrip('/')
+parts = urlsplit(BASE_URL)
+if (parts.scheme != 'http' or parts.hostname not in {'localhost', '127.0.0.1', '::1'} or
+        parts.username or parts.password or parts.query or parts.fragment or parts.path not in {'', '/server'}):
+    raise RuntimeError('Virtual viewer bridge must connect to a private loopback agent service')
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+_workspace_checked = False
 SID = {'type': 'string', 'pattern': '^[a-f0-9]{64}$'}
 BOUNDS = {'type': 'array', 'items': {'type': 'number'}, 'minItems': 4, 'maxItems': 4,
           'description': '[x,y,width,height] in level-0 source pixels'}
@@ -25,6 +39,7 @@ def tool(name, description, properties=None, required=None):
 
 
 TOOLS = [
+    tool('get_viewer_health', 'Identify the connected virtual workspace and confirm its storage location before selecting a slide.'),
     tool('list_virtual_slides', 'List retained slides and the user’s active slide.'),
     tool('get_slide_metadata', 'Get source digest, pyramid, MPP (null if unknown), and provenance.', {'slide_id': SID}, ['slide_id']),
     tool('get_latest_visual_prompt', 'Read the active slide’s latest USER selection with retained ROI and overview images. A cleared selection must never fall back to an older one.'),
@@ -95,6 +110,17 @@ def image(path, data=None):
 
 
 
+def workspace_health():
+    global _workspace_checked
+    health = fetch('/api/health')
+    if (health.get('status') != 'ready' or health.get('source_kind') != 'virtual_slide' or
+            health.get('hardware_control') is not False or
+            (STORAGE and health.get('storage_location') != STORAGE)):
+        raise RuntimeError('The selected virtual workspace is unavailable or does not match the pinned storage.')
+    _workspace_checked = True
+    return health
+
+
 def call(name, args):
     schema = next((t['inputSchema'] for t in TOOLS if t['name']==name), None)
     if not schema:
@@ -106,6 +132,8 @@ def call(name, args):
             value=args[key]; length=64 if key=='slide_id' else 32
             if not isinstance(value,str) or len(value)!=length or any(c not in '0123456789abcdef' for c in value):
                 raise ValueError('Invalid identifier')
+    if name == 'get_viewer_health': return [text(workspace_health())]
+    if STORAGE and not _workspace_checked: workspace_health()
     sid = args.get('slide_id')
     prefix = f'/api/agent/slides/{sid}'
     if name=='list_virtual_slides': return [text(fetch('/api/agent/slides'))]
@@ -148,7 +176,7 @@ def main():
             if method=='initialize':
                 result={'protocolVersion':'2024-11-05','capabilities':{'tools':{}},
                         'serverInfo':{'name':'microworld-virtual-viewer','version':'0.2.0'},
-                        'instructions':'Virtual camera and captured Agent Memory only. Read pathology/virtual_scanning.md. Unscanned pixels are unavailable. Use verified model outputs and report performance limitations.'}
+                        'instructions':f"MicroWorld virtual storage: {STORAGE or 'explicit endpoint'}. Read AGENTS.md and pathology/virtual_scanning.md. Check get_viewer_health and list_virtual_slides for metadata. Run mandatory task intake before specimen pixels or selecting regions. Calibrated camera and captured Agent Memory only. Record compatible model selection, verify execution and report scope and limitations."}
             elif method=='tools/list': result={'tools':TOOLS}
             elif method=='tools/call':
                 try: result={'content':call(params['name'],params.get('arguments',{}))}
