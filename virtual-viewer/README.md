@@ -20,7 +20,7 @@ Select **Add slide** to import a single-file OpenSlide-compatible whole-slide im
 
 ## GPU server slides
 
-In **Virtual Slides**, choose **GPU server** in the **Slide storage** control. The viewer checks the existing `openmhs-gpu` OpenSSH alias and its registered OpenMHS deployment at `~/.config/openmhs/viewer.json`. It establishes private forwards to the server's human viewer and restricted agent services, and reconnects if the connection is interrupted. SSH authentication and host verification use the existing local OpenSSH configuration.
+In **Virtual Slides**, choose **GPU server** in the **Slide storage** control. The viewer checks the existing `microscope-gpu` OpenSSH alias and its registered OpenMHS deployment at `~/.config/openmhs/viewer.json`. It establishes private forwards to the server's human viewer and restricted agent services, and reconnects if the connection is interrupted. SSH authentication and host verification use the existing local OpenSSH configuration.
 
 Once connected, select **Add slide → Choose from server** and browse the server's configured storage locations. Files are indexed on the GPU server and display tiles are streamed through the private connection. The server retains the original WSI, captures, selections and analysis records. The MicroWorld local library remains independent. Use **Disconnect** to stop MicroWorld's private SSH connection.
 

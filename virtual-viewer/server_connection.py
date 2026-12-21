@@ -9,7 +9,7 @@ import urllib.request
 from urllib.parse import quote
 
 
-SSH_ALIAS = 'openmhs-gpu'
+SSH_ALIAS = 'microscope-gpu'
 REMOTE_BROWSER_PORT = 8767
 REMOTE_AGENT_PORT = 8771
 REMOTE_ANALYSIS_PORT = 8772
@@ -60,7 +60,7 @@ def ssh_error(stderr):
     if 'host key verification failed' in detail:
         return 'GPU server SSH host verification failed. Check the trusted host key.'
     if 'could not resolve hostname' in detail:
-        return 'The openmhs-gpu SSH host alias could not be resolved.'
+        return 'The microscope-gpu SSH host alias could not be resolved.'
     if 'address already in use' in detail or 'could not request local forwarding' in detail:
         return 'The private GPU server forwarding ports are already in use.'
     return 'GPU server SSH connection ended unexpectedly.'

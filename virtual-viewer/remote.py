@@ -8,14 +8,14 @@ from settings import SETTINGS, SERVER_MODE
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SSH_ALIAS = 'openmhs-gpu'
+SSH_ALIAS = 'microscope-gpu'
 
 
 def ssh_command():
     resolved = subprocess.run(['ssh', '-G', SSH_ALIAS], capture_output=True, text=True)
     host = re.search(r'^hostname (.+)$', resolved.stdout, re.M)
     if resolved.returncode or not host or host.group(1) == SSH_ALIAS:
-        raise ValueError('Configure the openmhs-gpu host alias in OpenSSH (~/.ssh/config)')
+        raise ValueError('Configure the microscope-gpu host alias in OpenSSH (~/.ssh/config)')
     return ['ssh', '-o', 'BatchMode=yes', SSH_ALIAS]
 
 

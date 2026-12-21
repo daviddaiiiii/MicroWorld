@@ -1,7 +1,7 @@
 # Remote Server Operations
 
 Codex runs on the Mac and reaches the registered server through the
-`openmhs-gpu` OpenSSH alias. Keep host mapping in the Mac's SSH configuration.
+`microscope-gpu` OpenSSH alias. Keep host mapping in the Mac's SSH configuration.
 Keep deployment paths, GPU assignments, and artifact inventories in private
 configuration or run records outside Git.
 
@@ -26,7 +26,7 @@ configuration or run records outside Git.
 
 ## Safe first checks when something looks wrong
 
-- Check whether OpenSSH resolves `openmhs-gpu` and whether the current
+- Check whether OpenSSH resolves `microscope-gpu` and whether the current
   network can reach the server. Confirm viewer health before considering a
   restart, and restart only services you own.
 - Use the run's manifest, progress record, and logs to distinguish active,

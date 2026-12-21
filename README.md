@@ -62,20 +62,11 @@ Switch between the individual **Tiles** and the registered **Slide**. Inspect an
 
 ## Use with Codex
 
-For virtual slide analysis, open **Virtual Slides**, choose **GPU server** or **This Mac**, and click **Open Codex**. The agent uses the matching restricted virtual MCP service, calibrated Agent Memory, and the OpenMHS pathology workflow. See [AGENTS.md](AGENTS.md) and [the MicroWorld pathology guide](pathology/microworld.md).
-
-
 1. Connect to a microscope with the MicroWorld Pi extensions installed. On macOS, choose **Open Codex** if the Codex CLI is installed. On either platform you can open the MicroWorld folder in a Codex client that loads project MCP settings.
 2. Ask Codex to **“Scan 2 × 2 and open the refined Slide.”** The MCP actions are `microworld_scan_2x2` and `microworld_scan_status`. Open the returned `microworld://slide/…` link in the app, or open the HTTP viewer link and choose **Open in MicroWorld**.
 3. Choose **Mark ROI** in the Slide, draw a target and wait for the selection confirmation. Return to the same conversation and ask Codex to inspect or quantify the region. The MCP action `microworld_get_slide_roi` returns the crop and its geometry.
 
 The MCP session is tied to the selected microscope. After switching devices, start a new session. Analysis and conversation use your existing Codex environment. Segmentation and counting are performed by the agent with tools appropriate to the sample.
-
-## Virtual slides (local preview)
-
-MicroWorld on macOS includes a **Virtual Slides** workspace alongside the physical microscope tools. Select it in the sidebar and choose **Add slide** to open a whole-slide image, JPEG, or PNG. The workspace opens without connecting to a microscope. Use **Open in Browser** to access the same viewer at [http://127.0.0.1:18767/](http://127.0.0.1:18767/). You can also start the browser workspace independently with `./script/start_virtual_viewer.sh` or `Open Virtual Viewer.command`. See the [virtual viewer guide](virtual-viewer/README.md) for setup, storage and current analysis capabilities.
-
-Choose **GPU server** in the slide storage control to connect through the registered OpenMHS SSH deployment and browse server-resident slides. The originals remain on the server while MicroWorld streams display tiles.
 
 ## Where it runs and where data goes
 

@@ -12,7 +12,7 @@ Before acquiring pixels, complete the [mandatory task intake](../AGENTS.md#manda
 
 ## Server-resident analysis
 
-Use the existing `openmhs-gpu` OpenSSH alias. MicroWorld provides the browser and restricted MCP tunnel while Codex runs on the Mac. Server workspace, runtime and GPU allocation are discovered from the registered OpenMHS deployment. Read [server operations](server.md#mandatory-remote-preflight) and check connectivity, runtime, storage and allocated GPU state before handling remote artifacts:
+Use the existing `microscope-gpu` OpenSSH alias. MicroWorld provides the browser and restricted MCP tunnel while Codex runs on the Mac. Server workspace, runtime and GPU allocation are discovered from the registered OpenMHS deployment. Read [server operations](server.md#mandatory-remote-preflight) and check connectivity, runtime, storage and allocated GPU state before handling remote artifacts:
 
 ```sh
 python3 virtual-viewer/pathology_server.py preflight
