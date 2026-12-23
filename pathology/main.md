@@ -155,22 +155,6 @@ The foundation models learn general-purpose pathology representations. They usua
 **Strengths:** prompt-based zero-shot classification, few-shot transfer, retrieval, captioning, patch classification, and useful dense spatial features.
 **Limitations:** prompt sensitivity; no native precise instance mask head; WSI behavior depends on tile selection and aggregation; image-caption magnification and stain distributions are heterogeneous.
 
-### UNI2-h
-**Sources:** UNI repository (https://github.com/mahmoodlab/UNI), UNI2-h model card (https://huggingface.co/MahmoodLab/UNI2-h)
-**Model-card-specific training provenance:** UNI2-h is a 681-million-parameter ViT-H/14-reg8 (16×16 spatial patches at 224×224 input, eight register tokens, 1,536-dimensional feature) trained with a DINOv2-style self-distillation recipe. The release reports more than 200 million H&E and IHC images from more than 350,000 WSIs collected at Mass General Brigham. The public release does not specify one universal µm/pixel for all training images. It does not publish an organ-by-organ count, scanner list, slide-level stain mixture, or a single common mpp; these must be recorded as undisclosed rather than inferred from the original UNI/Mass-100K paper. UNI2-h is a model-card release, so published UNI results are not automatically UNI2-h results.
-**Expected Input/output:** RGB tile/ROI, resized and center-cropped to 224×224, with 14×14 patches, using the ViT-H/14-reg8 architecture. It produces tile embeddings for linear probes, MIL, and WSI classification; it does not consume a raw WSI or provide a native segmentation head.
-- Example patches (for ROI/tissue-level tasks)
-![Example](./image_references/UNI2-patches.jpg)
-- Example diagram of patches for various task types
-  ![Example](./image_references/UNI2-diagram.jpg)
-- For WSI-level tasks, tile aggregation is needed
-- For cell-level tasks, downstream adapter on embeddings is needed
-
-**When to choose it:** choose UNI2-h for frozen or fine-tuned ROI embeddings, patch classification, and MIL when broad H&E/IHC exposure and a large ViT-H representation matter. The official release provides benchmark outputs for CRC-100K, TCGA tumour classification, CAMELYON17-WILDS, Kather MSI, PANDA, and HEST; each is a separate downstream protocol rather than evidence of a general segmentation head. Avoid selecting it alone for tissue/nuclear masks, rare-cell phenotyping, or any task whose required physical scale cannot be validated; use a dense decoder and test on the target stain/specimen.
-**Strengths:** broad H&E/IHC exposure and reported transfer for CRC-100K, TCGA tumor classification, MSI classification, PANDA, and multi-organ tasks.
-**Downstream capabilities.** With a trained nucleus-level head, UNI2-h spatial features can support breast H&E nuclear typing. Pooled training classes support pooled calls. Specific immune subtypes need compatible labels and validation. With trained foreground and boundary decoders, UNI2-h can support healthy gland and whole-duct in-situ masks. Verify that the gland head distinguishes benign glands from malignant look-alikes and that the in-situ head traces the entire involved duct. UNI2-h can also support local invasive-tumor scoring with a compatible regional head. Check each head's input scale, labels, and training provenance before use.
-**Limitations:** no specific native instance/semantic segmentation result; performance across FFPE, frozen, H&E, and IHC subsets is not established as matched.
-
 ### Virchow2
 **Source:** Virchow2 model card (https://huggingface.co/paige-ai/Virchow2).
 **Model-card-specific training provenance:** the released Virchow2 is a 632-million-parameter ViT-H/14 with 32 layers, 1,280-dimensional embeddings, 16 attention heads, SwiGLU, LayerScale, and four register tokens. It was trained in mixed fp16 precision with a modified DINOv2 objective: kernel-density estimation replaces KoLeo regularisation, and extended-context translation replaces crop-and-resize augmentation. The card reports an internal Memorial Sloan Kettering corpus of 3.1 million WSIs (about 2.4 PB), from more than 225,000 patients, over 40 tissues, and 45 countries, with H&E and IHC; tiles were sampled at 2.0, 1.0, 0.5, and 0.25 µm/pixel (about 5×, 10×, 20×, and 40×). It does not release exact organ, scanner-vendor, or stain-by-tissue counts. For WSI features, the card recommends concatenating CLS and mean patch-token embeddings (2,560 dimensions); register tokens should not enter the mean.
