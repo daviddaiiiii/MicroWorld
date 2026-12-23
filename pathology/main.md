@@ -43,7 +43,7 @@ Select an architecture appropriate to the requested pathology task using the fol
 |---|---|---|
 | Nuclear segmentation and typing | Dedicated nuclear instance-segmentation model with a type head | **CellViT-SAM-H** at the checkpoint's required sampling |
 | Structure segmentation | FM spatial tokens + dense foreground/boundary or instance decoder | **GPFM or Virchow2 + dense decoder** |
-| WSI malignant-region localization | FM + spatial prediction head, or validated native tile-level semantic scoring | **CONCH** with matched text prompts and spatial projection, or **Virchow2 + spatial prediction head** |
+| WSI malignant-region localization | FM + spatial prediction head, or validated native tile-level semantic scoring | **CONCH** with matched text prompts and spatial projection (preferred), or consider **Virchow2 + spatial prediction head** when documented evidence establishes that the native approach is insufficient |
 | WSI classification (e.g. subtype or diagnosis) | FM tile features + task-trained MIL head | **GPFM + ABMIL or CLAM** as learned-attention baselines, or **CONCH + task-trained MIL head** as an alternative requiring matched validation |
 
 These suggestions are starting points supported by particular experiments. Check the actual checkpoint's labels, tissue, stain, spatial resolution and validation before choosing a method for a new specimen. For example, MaxMIL is suitable for sparse focal disease, while more distributed slide-level signals can benefit from learned attention and spatial context.
