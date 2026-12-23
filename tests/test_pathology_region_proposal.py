@@ -20,6 +20,7 @@ from test_pathology_method_gate import evidence, fixture, route_fixture
 
 class RegionProposalFixture(unittest.TestCase):
     survey_mpp = None
+    score_method = None
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -32,7 +33,7 @@ class RegionProposalFixture(unittest.TestCase):
         query = "Return a WSI heatmap in Plain and Full Harness"
         self.request = dict(schema_version=1, query=query, source_kind="virtual_slide",
                             source_digest=plan["source_digest"], task_type="assessment",
-                            workflow="plain_harness")
+                            workflow="plain_harness", required_labels=["normal"])
         plan.update(query=query, purpose="baseline",
                     task_intake=evidence(self.root, "task_request.json", self.request),
                     inference_adapter=evidence(self.root, "adapter.py", "synthetic fixture"))
@@ -40,6 +41,8 @@ class RegionProposalFixture(unittest.TestCase):
                            review_mpp=[20, 20], review_image_route="Open aligned capture PNGs")
         if self.survey_mpp is not None:
             self.raster["survey_mpp"] = self.survey_mpp
+        if self.score_method == "model_score":
+            self.raster.update(score_method=self.score_method, cutoff=.5, review_cutoff=.3)
         self.plan = {**plan, "region_proposal": self.raster}
         route_fixture(self.root, self.plan)
         evidence(self.root, "plan.json", self.plan)
@@ -56,8 +59,13 @@ class RegionProposalFixture(unittest.TestCase):
         va = np.ones_like(x, dtype=bool)
         vb = va.copy()
         vb[-1, :4] = False
-        self.support, self.blend, self.scores, self.mask, self.recovery = region.proposal_scores(
-            original, shifted, va, vb, self.raster["mpp"])
+        if self.score_method == "model_score":
+            original, shifted = np.exp(original / 100), np.exp(shifted / 100)
+            self.support, self.blend, self.scores, self.mask, self.recovery = region.model_scores(
+                original, shifted, va, vb, self.raster["cutoff"], self.raster["review_cutoff"])
+        else:
+            self.support, self.blend, self.scores, self.mask, self.recovery = region.proposal_scores(
+                original, shifted, va, vb, self.raster["mpp"])
         (self.root / "out").mkdir()
         np.savez(self.root / "out/grids.npz", original=original, shifted=shifted,
                  original_executed=va, shifted_executed=vb)
@@ -247,6 +255,53 @@ class WholeScopeReviewTests(RegionProposalFixture):
         self.assertTrue(unsupported.any())
         self.write_full([self.survey, {**self.field, "decision": "add"}], added=unsupported)
         self.assertIn("model-supported pixels", self.cli()[1]["reason"])
+
+
+class ModelScoreProposalTests(RegionProposalFixture):
+    survey_mpp = [80, 80]
+    score_method = "model_score"
+
+    def test_fixed_cutoff_preserves_scores_and_coverage(self):
+        original = np.array([[.9, .8, .6, .2, np.nan, np.nan]])
+        shifted = np.array([[np.nan, .6, .2, np.nan, .9, np.nan]])
+        va = np.isfinite(original)
+        vb = np.isfinite(shifted)
+        support, blend, scores, mask, recovery = region.model_scores(original, shifted, va, vb, .5, .3)
+        np.testing.assert_array_equal(support, [[True, True, True, True, True, False]])
+        np.testing.assert_allclose(scores, [[.9, .7, .4, .2, .9, 0.]])
+        np.testing.assert_array_equal(scores, blend)
+        np.testing.assert_array_equal(mask, [[True, True, False, False, True, False]])
+        np.testing.assert_array_equal(recovery, [[False, False, True, False, False, False]])
+        all_positive = np.full((4, 4), .8)
+        _, _, _, mask, recovery = region.model_scores(
+            all_positive, np.zeros_like(all_positive), np.ones_like(all_positive, bool),
+            np.zeros_like(all_positive, bool), .5)
+        self.assertTrue(mask.all())
+        self.assertFalse(recovery.any())
+
+    def test_model_score_plain_and_full_verification(self):
+        code, result = self.cli("--arm", "plain")
+        self.assertEqual(code, 0, result)
+        self.assertGreater(self.recovery.sum(), 0)
+        self.write_full([{**self.field, "decision": "trim_and_add"}], excluded=self.mask, added=self.recovery)
+        code, result = self.cli()
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["added_pixels"], int(self.recovery.sum()))
+        with np.load(self.root / "full.npz") as layers:
+            np.testing.assert_array_equal(layers["scores"], self.scores)
+        unsupported = self.support & ~self.mask & ~self.recovery
+        self.assertTrue(unsupported.any())
+        self.write_full([{**self.field, "decision": "add"}], added=unsupported)
+        self.assertIn("model-supported pixels", self.cli()[1]["reason"])
+
+    def test_missing_or_out_of_range_cutoffs_and_scores_rejected(self):
+        for invalid in ({"cutoff": None}, {"cutoff": 1.2}, {"review_cutoff": .6}):
+            plan = {**self.plan, "region_proposal": {**self.raster, **invalid}}
+            with self.assertRaises(gate.GateError):
+                region.validate_plan(plan, True)
+        with self.assertRaisesRegex(gate.GateError, "Executed model scores"):
+            region.model_scores(np.array([[1.2]]), np.zeros((1, 1)),
+                                np.ones((1, 1), bool), np.zeros((1, 1), bool), .5)
 
 
 if __name__ == "__main__":

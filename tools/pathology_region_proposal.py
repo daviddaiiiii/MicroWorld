@@ -33,6 +33,15 @@ def validate_plan(plan, full_required):
     need(rectangle(bounds) and min(bounds[:2]) >= 0, "Region proposal needs level-0 raster bounds")
     need(positive_pair(size) and all(type(value) is int for value in size)
          and positive_pair(raster.get("mpp")), "Region proposal needs raster size and physical scale")
+    score_method = raster.get("score_method", "legacy_rank")
+    need(score_method in ("model_score", "legacy_rank"), "Unknown region proposal score method")
+    if score_method == "model_score":
+        cutoff = raster.get("cutoff")
+        review_cutoff = raster.get("review_cutoff", cutoff)
+        need(number(cutoff) and 0 <= cutoff <= 1,
+             "Model-score region proposals need a frozen cutoff in [0, 1]")
+        need(number(review_cutoff) and 0 <= review_cutoff <= cutoff,
+             "Review cutoff must be in [0, cutoff]")
     if full_required:
         review_mpp = raster.get("review_mpp")
         need(positive_pair(review_mpp) and all(a < b for a, b in zip(review_mpp, raster["mpp"]))
@@ -78,6 +87,28 @@ def proposal_scores(original, shifted, original_executed, shifted_executed, mpp)
         recovery &= original >= np.quantile(original[original_executed], .90, method="linear")
         recovery &= shifted >= np.quantile(shifted[shifted_executed], .90, method="linear")
     return support, blend, contextual, plain_mask, recovery
+
+
+def model_scores(original, shifted, original_executed, shifted_executed, cutoff, review_cutoff=None):
+    """Combine aligned model scores without changing their absolute scale."""
+    import numpy as np
+
+    review_cutoff = cutoff if review_cutoff is None else review_cutoff
+    need(number(cutoff) and number(review_cutoff) and 0 <= review_cutoff <= cutoff <= 1,
+         "Invalid model-score proposal or review cutoff")
+    for scores, executed in ((original, original_executed), (shifted, shifted_executed)):
+        values = scores[executed]
+        need(np.isfinite(values).all() and ((values >= 0) & (values <= 1)).all(),
+             "Executed model scores must be finite and in [0, 1]")
+    support = original_executed | shifted_executed
+    dual = original_executed & shifted_executed
+    blend = np.zeros(original.shape, dtype=float)
+    blend[original_executed] = original[original_executed]
+    blend[shifted_executed] += shifted[shifted_executed]
+    blend[dual] *= 0.5
+    mask = support & (blend >= cutoff)
+    recovery = support & ~mask & (blend >= review_cutoff)
+    return support, blend, blend.copy(), mask, recovery
 
 
 def render_heatmap(unmarked, scores, visible):
@@ -207,6 +238,7 @@ def verify(root, frozen, registry, arm):
     root = Path(root)
     full = arm == "full"
     raster = validate_plan(frozen["plan"], full)
+    direct_scores = raster.get("score_method") == "model_score"
     size, mpp = raster["size"], raster["mpp"]
     shape = tuple(reversed(size))
     baseline_path = root / PLAIN_RECORD
@@ -227,10 +259,16 @@ def verify(root, frozen, registry, arm):
         va = raster_array(grids, "original_executed", shape, mask=True)
         vb = raster_array(grids, "shifted_executed", shape, mask=True)
         need(np.isfinite(a[va]).all() and np.isfinite(b[vb]).all(), "Executed grid scores must be finite")
-        support, blend, scores, mask, recovery = proposal_scores(a, b, va, vb, mpp)
+        if direct_scores:
+            support, blend, scores, mask, recovery = model_scores(
+                a, b, va, vb, raster["cutoff"], raster.get("review_cutoff"))
+        else:
+            support, blend, scores, mask, recovery = proposal_scores(a, b, va, vb, mpp)
     with np.load(receipt(root, plain.get("layers")), allow_pickle=False) as layers:
-        check_scores(raster_array(layers, "blend", shape), blend, "pre-smoothing blend")
-        check_scores(raster_array(layers, "scores", shape), scores, "Plain contextual")
+        check_scores(raster_array(layers, "blend", shape), blend,
+                     "model score blend" if direct_scores else "pre-smoothing blend")
+        check_scores(raster_array(layers, "scores", shape), scores,
+                     "Plain model" if direct_scores else "Plain contextual")
     unmarked = read_rgb(receipt(root, plain.get("unmarked")), "JPEG", size)
     verify_images(root, plain, unmarked, scores, support, mask)
     outcome = {"status": "PLAIN_REGION_PROPOSAL_VERIFIED", "plan_sha256": frozen["plan_sha256"],
@@ -250,7 +288,7 @@ def verify(root, frozen, registry, arm):
     if "survey_mpp" in raster:
         uncovered = covered.size - int(covered.sum())
         need(uncovered == 0, f"Full Harness review incomplete: {uncovered} requested pixels unsurveyed")
-        eligible_additions = support & ~mask & (blend >= CUTOFF)
+        eligible_additions = recovery if direct_scores else support & ~mask & (blend >= CUTOFF)
     else:
         uncovered_plain, uncovered_recovery = int((mask & ~covered).sum()), int((recovery & ~covered).sum())
         need(not (uncovered_plain or uncovered_recovery),

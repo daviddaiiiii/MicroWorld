@@ -14,18 +14,27 @@ flowchart TD
     F --> G{"Dataset also matches target tissue and semantics?"}
     G -->|Yes| H["Single-stage target-domain training"]
     G -->|No| I["Two-stage adaptation: task-specific training followed by target-tissue and semantic fine-tuning"]
-    C --> J["Lock intended model and method"]
+    C --> J["Present complete label inventory and intended method"]
     E --> J
     H --> J
     I --> J
-    J --> K["Discover and verify compatible checkpoints"]
-    K --> N{"Compatible checkpoint or checkpoint not required?"}
-    N -->|Yes| M["Calibrate and validate the selected route"]
-    N -->|No| L["Investigate adaptation for the locked route"]
-    L --> O{"Viable adaptation and user authorization?"}
-    O -->|Yes| P["Fit on approved data"]
-    P --> M
-    O -->|No| Q["Record blocker or await decision"]
+    J --> U{"User approves selection?"}
+    U -->|Yes| K["Discover checkpoints and verify each label and target domain"]
+    U -->|No| Q["Stop or revise the method"]
+    K --> N{"All endpoint requirements matched?"}
+    N -->|Yes| V{"User accepts native checkpoint?"}
+    V -->|Yes| M["Freeze and execute the validated method"]
+    V -->|Research adaptation| L["Investigate adaptation for each endpoint gap"]
+    V -->|Stop| Q
+    N -->|No| L
+    L --> O{"User decision on proposed supervision and limitations"}
+    O -->|Approve viable adaptation| P["Fit on approved data"]
+    O -->|Accept usable existing checkpoint| M
+    O -->|Keep searching or stop| Q
+    P --> W["Verify fitted labels, training provenance and validation"]
+    W --> X{"User accepts fitted checkpoint?"}
+    X -->|Yes| M
+    X -->|No| Q
 ```
 
 Select an architecture appropriate to the requested pathology task using the following model suggestions. A whole-slide nuclear census remains a nuclear-level segmentation task even though the input is a WSI.
@@ -40,7 +49,11 @@ Select an architecture appropriate to the requested pathology task using the fol
 These suggestions are starting points supported by particular experiments. Check the actual checkpoint's labels, tissue, stain, spatial resolution and validation before choosing a method for a new specimen. For example, MaxMIL is suitable for sparse focal disease, while more distributed slide-level signals can benefit from learned attention and spatial context.
 For segmentation, choose masks at the intended anatomical level and a compatible dense decoder. For classification, use suitable object, ROI or slide labels. Test classifier-only adaptation when existing geometry is adequate. When geometry also needs improvement, adapt the decoder and classifier jointly. Begin with a frozen FM encoder where practical, then consider encoder fine-tuning if the frozen representation falls short. If target supervision is unavailable, follow the partial-scope or blocked-adaptation route in AGENTS.md.
 
-**Lock the initial model selection.** Run `tools/pathology_method_gate.py select-method` with the current task request and selection evidence before inspecting server checkpoint inventories, caches or prior pipelines or acquiring model inputs. Record the model family and variant, permitted starting weights, task head and adaptation approach. The selection governs subsequent checkpoint discovery, reuse and adaptation. If the route is blocked, record the blocker and ask the user whether to continue investigating it, approve a specific alternative or stop the affected run. Obtain explicit approval before changing the locked selection or opening a replacement route for the same task. Preserve the original selection and the reason and approval for any change. Follow AGENTS.md `../AGENTS.md#choose-and-verify-method` for checkpoint discovery, adaptation research, authorization and execution.
+**Lock the initial model selection.** List every requested class or output individually in the task intake and the selection, including its geometry and target tissue. Run `tools/pathology_method_gate.py select-method` with the current task request and selection evidence. Present the model family, permitted starting weights, task head, adaptation route and complete label inventory to the user, then record approval through `decide-selection` before inspecting checkpoint inventories, caches or prior pipelines or acquiring model inputs. The selection governs subsequent checkpoint discovery, reuse and adaptation. Obtain approval for changes to the locked route and preserve the original selection and reason for change.
+
+**Review every endpoint before accepting a checkpoint.** Check label and boundary semantics, tissue and stain, sampling, context, target-domain validation, and dataset exclusions. A model family with multi-organ pretraining or a broad phenotype taxonomy needs evidence that its trained head supports the requested tissue and class definitions. For example, investigate breast-specific nuclear supervision such as BC-MultiSet if a general nuclear checkpoint has only pooled classes or unclear target-tissue validation. For breast duct segmentation, review healthy glands and each requested in-situ lesion class separately. GZMH benign gland annotations alone support healthy-gland supervision, while whole-duct lesion labels need corresponding masks such as eligible UNMaSk DCIS annotations. Investigate alternative eligible datasets or compatible scale routes for remaining gaps. A fully matching native WSI region model can be accepted without additional training.
+
+At each user decision, show the proposed route and its per-label evidence and limitations. Offer native execution when compatible, adaptation when viable, or a deliberately limited existing checkpoint when the user accepts the disclosed gaps. Record unsupported labels as abstentions. If fitting is approved, record and review the resulting checkpoint before requesting acceptance and executing the task. Follow AGENTS.md `../AGENTS.md#choose-and-verify-method` and the command guide `harness.md#method-selection-and-checkpoint-discovery`.
 
 Before fitting or inference, apply the following checks to the chosen method and record the evidence in the run record.
 

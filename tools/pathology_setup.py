@@ -41,6 +41,11 @@ def task_intake(request):
                                        'navigation', 'retrieval', 'acquisition_check'):
         raise ValueError('Unknown pathology task_type')
     query = request['query']
+    required_labels = request.get('required_labels')
+    if required_labels is not None and (not isinstance(required_labels, list) or not required_labels
+            or any(not isinstance(label, str) or not label.strip() for label in required_labels)
+            or len(set(required_labels)) != len(required_labels)):
+        raise ValueError('required_labels must list distinct individual requested labels or outputs')
     region_proposal = request.get('region_proposal') is True or bool(re.search(
         r'\b(?:region[-_ ]proposals?|heat[-_ ]?maps?)\b', query, re.IGNORECASE
     ))
@@ -52,10 +57,11 @@ def task_intake(request):
         r'\b(?:plain[-_ ]harness|model[-_ ]only)\b', query, re.IGNORECASE
     ))
     full_review = region_proposal and (full_requested or not plain_only)
-    next_action = ('Record an independently supported model and method before inspecting checkpoint inventory, '
-                   'prior runs, or acquiring model inputs. If the checkpoint falls short, investigate adaptation '
-                   'and present the proposal or remaining blocker and dataset concerns in Codex chat before '
-                   'downloading adaptation data or fitting.')
+    next_action = ('Declare every requested label in required_labels and record an independently supported model '
+                   'and proposed method. Present the complete label inventory and obtain user approval before '
+                   'checkpoint discovery. Review every label against the checkpoint, including target tissue, '
+                   'geometry and validation. Present the checkpoint or adaptation choices and record the user '
+                   'decision before fitting or acquiring model inputs.')
     if region_proposal:
         next_action += ' Freeze the region-proposal plan and verify the Plain score raster, mask and heatmap.'
     if full_review:
@@ -63,6 +69,7 @@ def task_intake(request):
     return {'status':'MODEL_ROUTE_REQUIRED', 'pathology_workflow_required':True,
             'task_type':request['task_type'], 'source_kind':request['source_kind'],
             'source_digest':request['source_digest'], 'query':request['query'],
+            'required_labels':required_labels,
             'region_proposal_required':region_proposal,
             'region_proposal_full_review_required':full_review,
             'agent_visual_region_selection_allowed':False,

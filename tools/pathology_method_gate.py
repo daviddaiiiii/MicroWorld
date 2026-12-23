@@ -87,18 +87,175 @@ def route_fields(record, fields):
         need(text(record.get(field)), f'Method route needs {field}')
 
 
+ROUTE_VERSION = 2
+MATCH_FIELDS = ('label', 'boundary', 'tissue', 'stain', 'sampling', 'context', 'validation')
+MATCH_STATES = ('matched', 'limited', 'missing', 'unknown')
+
+
+def current_route(events):
+    return events.get('selection', {}).get('route_version') == ROUTE_VERSION
+
+
+def checkpoint_coverage(record, selection):
+    review = record.get('endpoint_review')
+    need(isinstance(review, dict) and review.keys() == selection['endpoints'].keys(),
+         'Review checkpoint supervision separately for every selected endpoint')
+    for endpoint, item in review.items():
+        need(isinstance(item, dict), f'Checkpoint review needs an object for {endpoint}')
+        need(all(item.get(field) in MATCH_STATES for field in MATCH_FIELDS),
+             f'Checkpoint review needs label, boundary, tissue, stain, sampling, context and validation matches for {endpoint}')
+        route_fields(item, ('training_labels', 'training_domain', 'validation_evidence',
+                            'evidence', 'adaptation_candidate'))
+        if not all(item[field] == 'matched' for field in MATCH_FIELDS):
+            route_fields(item, ('limitation',))
+        if usable_endpoint(item):
+            route_fields(item, ('output_label',))
+    need(record.get('exclusions') in ('clear', 'uncertain', 'blocked'),
+         'Record checkpoint dataset exclusion status')
+    route_fields(record, ('training_provenance', 'exclusion_evidence'))
+    return review
+
+
+def usable_endpoint(item):
+    return (all(item.get(field) == 'matched' for field in ('label', 'boundary', 'stain', 'sampling', 'context'))
+            and item.get('tissue') in ('matched', 'limited'))
+
+
+def fully_matched(item):
+    return all(item[field] == 'matched' for field in MATCH_FIELDS)
+
+
+def checkpoint_usable(record):
+    return (text(record.get('sha256')) and record.get('exclusions') != 'blocked'
+            and any(usable_endpoint(item) for item in record.get('endpoint_review', {}).values()))
+
+
+def checkpoint_limitations(record):
+    return sorted(endpoint for endpoint, item in record.get('endpoint_review', {}).items()
+                  if record.get('exclusions') != 'clear' or not fully_matched(item))
+
+
+def endpoint_limitations(record, endpoint):
+    item = record['endpoint_review'][endpoint]
+    limitations = []
+    if not fully_matched(item):
+        limitations.append(item['limitation'])
+    if record['exclusions'] != 'clear':
+        limitations.append(record['exclusion_evidence'])
+    return limitations
+
+
+def proposal_limitations(proposal, checkpoint=None):
+    return sorted(endpoint for endpoint, item in proposal.get('endpoint_plan', {}).items()
+                  if item['strategy'] == 'unsupported' or (
+                      item['strategy'] == 'retain' and checkpoint is not None
+                      and endpoint in checkpoint_limitations(checkpoint)))
+
+
+def accept_limitations(record, required):
+    accepted = record.get('accepted_limitations', [])
+    need(isinstance(accepted, list) and all(text(item) for item in accepted)
+         and len(set(accepted)) == len(accepted) and sorted(accepted) == required,
+         f'User decision must explicitly acknowledge these limited or unsupported endpoints: {required}')
+
+
+def validate_current_checkpoint(record, selection):
+    from pathology_setup import SHA256_RE
+
+    review = checkpoint_coverage(record, selection)
+    if record['status'] == 'compatible':
+        need(record['exclusions'] == 'clear' and all(fully_matched(item) for item in review.values()),
+             'A compatible checkpoint needs matched target-tissue and label evidence for every endpoint; investigate adaptation for any gap')
+        need(record['output_labels'] == {key: item['output_label'] for key, item in review.items()},
+             'Checkpoint output labels differ from the endpoint review')
+    if record['status'] == 'unavailable':
+        need(not record.get('sha256') and not any(usable_endpoint(item) for item in review.values()),
+             'An unavailable checkpoint cannot provide verified usable endpoints')
+    if record.get('sha256'):
+        need(isinstance(record['sha256'], str) and SHA256_RE.fullmatch(record['sha256']),
+             'Record a verified checkpoint SHA-256')
+        route_fields(record, ('provenance',))
+
+
+def validate_current_proposal(record, events):
+    endpoint_plan = record.get('endpoint_plan')
+    need(isinstance(endpoint_plan, dict) and endpoint_plan.keys() == events['selection']['endpoints'].keys(),
+         'Adaptation research must account for every selected endpoint')
+    datasets = record['datasets']
+    for dataset in datasets:
+        need(type(dataset.get('training_eligible')) is bool,
+             'Record whether each investigated dataset is eligible for fitting')
+        for concern in dataset['concerns']:
+            need(type(concern.get('blocks_training')) is bool,
+                 'Declare whether each dataset concern blocks fitting')
+        need(not dataset['training_eligible'] or not any(c['blocks_training'] for c in dataset['concerns']),
+             'A dataset with an unresolved fitting blocker cannot be training-eligible')
+        endpoint_ids = dataset.get('endpoint_ids')
+        need(isinstance(endpoint_ids, list) and all(key in endpoint_plan for key in endpoint_ids),
+             'Map each dataset to the endpoints it can supervise')
+    sources = [dataset['source'] for dataset in datasets]
+    need(len(sources) == len(set(sources)), 'Use a unique source name for each dataset')
+    for endpoint, item in endpoint_plan.items():
+        need(isinstance(item, dict) and item.get('strategy') in ('adapt', 'retain', 'unsupported'),
+             f'Choose adapt, retain or unsupported for {endpoint}')
+        route_fields(item, ('evidence',))
+        if item['strategy'] == 'adapt':
+            matching = item.get('datasets')
+            need(isinstance(matching, list) and matching and all(text(source) for source in matching),
+                 f'Identify eligible supervision for {endpoint}')
+            need(all(any(dataset['source'] == source and dataset['training_eligible']
+                         and endpoint in dataset['endpoint_ids'] for dataset in datasets) for source in matching),
+                 f'Adaptation for {endpoint} lacks eligible mapped supervision')
+        elif item['strategy'] == 'retain':
+            need(checkpoint_usable(events['checkpoint'])
+                 and usable_endpoint(events['checkpoint']['endpoint_review'][endpoint]),
+                 f'Cannot retain unsupported checkpoint endpoint {endpoint}')
+        else:
+            route_fields(item, ('limitation',))
+    adapting = any(item['strategy'] == 'adapt' for item in endpoint_plan.values())
+    need(adapting == (record.get('outcome') == 'viable'),
+         'A viable adaptation must train at least one endpoint; blocked research cannot authorize fitting')
+
+
 def route_status(events):
     if 'selection' not in events:
         return 'METHOD_SELECTION_REQUIRED'
+    if current_route(events):
+        selection_decision = events.get('selection_decision')
+        if selection_decision is None:
+            return 'WAITING_SELECTION_APPROVAL'
+        if selection_decision['decision'] == 'stop':
+            return 'ROUTE_STOPPED'
     if 'discovery' not in events:
         return 'CHECKPOINT_DISCOVERY_READY'
     if 'checkpoint' not in events:
         return 'CHECKPOINT_DISCOVERY_STARTED'
     checkpoint = events['checkpoint']
     if checkpoint['status'] in ('compatible', 'not_required'):
-        return 'CHECKPOINT_RESOLVED'
+        if not current_route(events):
+            return 'CHECKPOINT_RESOLVED'
+        decision = events.get('checkpoint_decision')
+        if decision is None:
+            return 'WAITING_CHECKPOINT_DECISION'
+        if decision['decision'] == 'use_existing':
+            return 'CHECKPOINT_RESOLVED'
+        if decision['decision'] == 'stop':
+            return 'ROUTE_STOPPED'
     if 'proposal' not in events:
         return 'ADAPTATION_RESEARCH_REQUIRED'
+    if current_route(events):
+        if 'adaptation_decision' in events:
+            decision = events['adaptation_decision']['decision']
+            return {'use_existing': 'CHECKPOINT_RESOLVED', 'stop': 'ROUTE_STOPPED',
+                    'keep_searching': 'ADAPTATION_SEARCH_CONTINUES'}[decision]
+        if 'approval' not in events:
+            return 'WAITING_ADAPTATION_DECISION'
+        if 'adapted_checkpoint' not in events:
+            return 'ADAPTATION_AUTHORIZED'
+        if 'adapted_decision' not in events:
+            return 'WAITING_ADAPTED_CHECKPOINT_DECISION'
+        return ('ADAPTED_CHECKPOINT_RESOLVED' if events['adapted_decision']['decision'] == 'use_adapted'
+                else 'ROUTE_STOPPED')
     if events['proposal'].get('outcome') == 'blocked':
         return 'ADAPTATION_BLOCKED'
     if 'approval' not in events:
@@ -141,12 +298,23 @@ def validate_route_event(root, events, stage, record):
         'ADAPTATION_RESEARCH_REQUIRED': 'proposal',
         'WAITING_USER': 'approval',
     }.get(route_status(events))
-    need(expected is not None and stage == expected,
+    if current_route(events):
+        expected = {
+            'WAITING_SELECTION_APPROVAL': 'selection_decision',
+            'WAITING_CHECKPOINT_DECISION': 'checkpoint_decision',
+            'WAITING_ADAPTATION_DECISION': ('approval', 'adaptation_decision'),
+            'ADAPTATION_SEARCH_CONTINUES': 'proposal',
+            'ADAPTATION_AUTHORIZED': ('training_execution', 'adapted_checkpoint'),
+            'WAITING_ADAPTED_CHECKPOINT_DECISION': 'adapted_decision',
+        }.get(route_status(events), expected)
+    allowed = expected if isinstance(expected, tuple) else (expected,)
+    need(stage in allowed,
          f'Cannot record {stage} while method route is {route_status(events)}')
     need(isinstance(record, dict), f'Method route {stage} must be an object')
     if stage == 'selection':
         from pathology_setup import task_intake
-        task_intake(read(receipt(root, record.get('task_intake'))))
+        request = read(receipt(root, record.get('task_intake')))
+        task_intake(request)
         route_fields(record, ('model', 'method_id', 'method', 'scope', 'domain', 'preprocessing'))
         need(record.get('independent') is True,
              'Attest that selection used independent evidence before inspecting checkpoint inventory or prior runs')
@@ -163,6 +331,24 @@ def validate_route_event(root, events, stage, record):
             pair = record.get(field)
             need(isinstance(pair, list) and len(pair) == 2 and all(number(v) and v > 0 for v in pair),
                  f'Method route {field} needs a positive X/Y pair')
+        if record.get('route_version') == ROUTE_VERSION:
+            route_fields(record, ('target_organ', 'target_stain', 'starting_weights', 'task_head', 'adaptation_route'))
+            labels = record.get('target_labels')
+            need(isinstance(labels, dict) and labels.keys() == endpoints.keys()
+                 and all(text(label) for label in labels.values()) and len(set(labels.values())) == len(labels),
+                 'Declare a distinct target label for every endpoint, including each requested phenotype or structure')
+            required = request.get('required_labels')
+            need(isinstance(required, list) and all(text(label) for label in required)
+                 and len(required) == len(set(required)) and set(required) == set(labels.values()),
+                 'The selection must cover every individual required_label in the task intake')
+            for key in ('organ', 'stain'):
+                value = request.get(key)
+                if text(value):
+                    need(record['target_' + key].strip().casefold() == value.strip().casefold(),
+                         f'Selected target {key} differs from the task intake')
+    if stage == 'selection_decision':
+        route_fields(record, ('user_authorization',))
+        need(record.get('decision') in ('approve', 'stop'), 'Approve or stop the selected method')
     if stage == 'checkpoint':
         status = record.get('status')
         need(status in ('compatible', 'unavailable', 'incompatible', 'not_required'),
@@ -180,10 +366,62 @@ def validate_route_event(root, events, stage, record):
                  'A compatible checkpoint must map actual labels for every independently selected endpoint')
         elif status != 'not_required':
             route_fields(record, ('shortfall',))
+        if current_route(events) and status != 'not_required':
+            validate_current_checkpoint(record, events['selection'])
+    if stage == 'checkpoint_decision':
+        route_fields(record, ('user_authorization',))
+        need(record.get('decision') in ('use_existing', 'research', 'stop'), 'Choose existing checkpoint, research or stop')
+        if events['checkpoint']['status'] == 'not_required':
+            need(record['decision'] != 'research', 'A retrieval route without a checkpoint requires a new model selection for adaptation')
     if stage == 'proposal':
         validate_adaptation_proposal(record)
+        if current_route(events):
+            need(record.get('outcome') in ('viable', 'blocked'), 'Declare the adaptation research outcome')
+            validate_current_proposal(record, events)
     if stage == 'approval':
         route_fields(record, ('user_authorization',))
+        if current_route(events):
+            need(events['proposal'].get('outcome') == 'viable', 'Blocked research cannot authorize fitting')
+            accept_limitations(record, proposal_limitations(events['proposal'], events['checkpoint']))
+    if stage == 'adaptation_decision':
+        route_fields(record, ('user_authorization',))
+        need(record.get('decision') in ('use_existing', 'keep_searching', 'stop'), 'Choose existing checkpoint, keep searching or stop')
+        if record['decision'] == 'use_existing':
+            need(checkpoint_usable(events['checkpoint']), 'No verified usable existing checkpoint is available')
+            accept_limitations(record, checkpoint_limitations(events['checkpoint']))
+    if stage == 'training_execution':
+        need(record.get('exit_code') == 0 and isinstance(record.get('command'), list)
+             and record['command'] and all(text(arg) for arg in record['command']),
+             'Record a successful authorized fitting command')
+    if stage == 'adapted_checkpoint':
+        from pathology_setup import SHA256_RE
+        need('training_execution' in events, 'Run authorized adaptation before recording its fitted checkpoint')
+        need(text(record.get('sha256')) and SHA256_RE.fullmatch(record['sha256']), 'Record the fitted checkpoint SHA-256')
+        route_fields(record, ('provenance',))
+        training = read(receipt(root, record.get('training_record')))
+        validation = read(receipt(root, record.get('validation_record')))
+        for name, evidence in (('training_record', training), ('validation_record', validation)):
+            need(isinstance(evidence, dict) and evidence.get('checkpoint_sha256') == record['sha256'],
+                 f'{name} must bind the fitted checkpoint hash')
+        planned = events['proposal']['endpoint_plan']
+        adapting = sorted(key for key, item in planned.items() if item['strategy'] == 'adapt')
+        sources = sorted({source for item in planned.values() if item['strategy'] == 'adapt' for source in item['datasets']})
+        need(training.get('method_id') == events['proposal']['method_id']
+             and training.get('adapted_endpoints') == adapting and training.get('training_sources') == sources,
+             'Fitted training provenance differs from the approved endpoints or dataset sources')
+        findings = validation.get('endpoints')
+        need(isinstance(findings, dict) and findings.keys() == planned.keys() and all(text(value) for value in findings.values()),
+             'Record validation evidence or its limitations for each selected endpoint')
+        review = checkpoint_coverage(record, events['selection'])
+        for endpoint, item in review.items():
+            if events['proposal']['endpoint_plan'][endpoint]['strategy'] == 'unsupported':
+                need(not usable_endpoint(item), f'Fitting cannot expand the approved scope to {endpoint}')
+    if stage == 'adapted_decision':
+        route_fields(record, ('user_authorization',))
+        need(record.get('decision') in ('use_adapted', 'stop'), 'Accept or stop the adapted checkpoint')
+        if record['decision'] == 'use_adapted':
+            need(checkpoint_usable(events['adapted_checkpoint']), 'No verified usable adapted checkpoint is available')
+            accept_limitations(record, checkpoint_limitations(events['adapted_checkpoint']))
 
 
 def read_route(root, stream):
@@ -197,6 +435,8 @@ def read_route(root, stream):
              'Method route history changed')
         stage, record = row['stage'], row['record']
         validate_route_event(root, events, stage, record)
+        if stage == 'proposal' and route_status(events) == 'ADAPTATION_SEARCH_CONTINUES':
+            events.pop('adaptation_decision')
         events[stage] = record
         previous = sha256
     return events, previous
@@ -208,6 +448,9 @@ def record_method_route(root, stage, record):
     need(not path.is_symlink(), 'The method route must be a run-local file')
     need(stage == 'selection' or path.is_file(),
          'Record the independent method selection before checkpoint discovery')
+    if stage == 'selection':
+        need(isinstance(record, dict), 'Method selection must be an object')
+        record = {**record, 'route_version': ROUTE_VERSION}
     with path.open('a+' if stage == 'selection' else 'r+', encoding='utf-8') as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
         stream.seek(0)
@@ -218,8 +461,41 @@ def record_method_route(root, stage, record):
             stream.write(json.dumps({**row, 'sha256': digest(row)}, sort_keys=True) + '\n')
             stream.flush()
             os.fsync(stream.fileno())
+            if stage == 'proposal' and route_status(events) == 'ADAPTATION_SEARCH_CONTINUES':
+                events.pop('adaptation_decision')
             events[stage] = record
         result = {'status': route_status(events), 'record': METHOD_ROUTE}
+        if result['status'] == 'WAITING_SELECTION_APPROVAL':
+            result.update(selection=events['selection'], decision_options=['Approve selection', 'Stop or revise selection'],
+                          next_action='Present the complete label inventory, method, tissue, scale, and adaptation route to the user before discovery.')
+        if result['status'] == 'WAITING_CHECKPOINT_DECISION':
+            result.update(checkpoint=events['checkpoint'], decision_options=['Use existing checkpoint', 'Investigate adaptation', 'Stop'],
+                          next_action='Present the verified label coverage and adaptation assessment before accepting the checkpoint.')
+        if result['status'] == 'WAITING_ADAPTATION_DECISION':
+            proposal, checkpoint = events['proposal'], events['checkpoint']
+            options = ['Keep searching', 'Stop']
+            if checkpoint_usable(checkpoint):
+                options.insert(0, 'Use existing checkpoint with disclosed limitations')
+            if proposal['outcome'] == 'viable':
+                options.insert(0, 'Proceed with proposed adaptation')
+            elif proposal.get('verification_step'):
+                options.insert(0, 'Verify this dataset')
+            result.update(proposal=proposal, checkpoint=checkpoint, decision_options=options,
+                          unsupported_adaptation_endpoints=proposal_limitations(proposal, checkpoint),
+                          existing_checkpoint_limitations=checkpoint_limitations(checkpoint),
+                          next_action='Present each endpoint, missing supervision, candidate datasets, remaining limitations and user choices. Wait for the decision.')
+        if result['status'] == 'WAITING_ADAPTED_CHECKPOINT_DECISION':
+            checkpoint = events['adapted_checkpoint']
+            result.update(checkpoint=checkpoint, limited_endpoints=checkpoint_limitations(checkpoint),
+                          decision_options=(['Use adapted checkpoint', 'Stop or revise adaptation']
+                                            if checkpoint_usable(checkpoint) else ['Stop or revise adaptation']),
+                          next_action='Present the fitted checkpoint, per-endpoint validation and unresolved limitations before execution.')
+        if result['status'] == 'ADAPTATION_SEARCH_CONTINUES':
+            result['next_action'] = 'Continue research within the locked route and record a revised proposal; fitting still requires authorization.'
+        if result['status'] == 'ADAPTATION_AUTHORIZED' and current_route(events):
+            result['next_action'] = ('Complete authorized fitting stages and record the fitted checkpoint and validation.'
+                                     if 'training_execution' in events else
+                                     'Download and fit only the approved supervision using run-adaptation.')
         if result['status'] == 'ADAPTATION_RESEARCH_REQUIRED':
             result['next_action'] = ('Investigate full and partial adaptation. Record the proposal or blocked search '
                                      'and present the dataset findings in Codex chat.')
@@ -246,18 +522,22 @@ def require_adaptation_authorization(root):
         fcntl.flock(stream, fcntl.LOCK_SH)
         events, _ = read_route(root, stream)
     status = route_status(events)
+    need(current_route(events), 'New fitting requires an updated per-endpoint method route and user decisions')
     need(status == 'ADAPTATION_AUTHORIZED', f'Method route is {status}')
     return {'status': status, 'method_id': events['proposal']['method_id']}
 
 
-def require_method_route(root, plan):
+def require_method_route(root, plan, *, new_plan=False):
     route = plan.get('method_route')
     need(isinstance(route, dict) and route.get('path') == METHOD_ROUTE,
          'New pathology execution requires an independently selected method route')
     with receipt(root, route).open(encoding='utf-8') as stream:
         events, _ = read_route(root, stream)
+    if new_plan:
+        need(current_route(events), 'New method plans require the current per-endpoint method selection and user decisions')
     status = route_status(events)
-    need(status in ('CHECKPOINT_RESOLVED', 'ADAPTATION_AUTHORIZED'), f'Method route is {status}')
+    resolved = ('CHECKPOINT_RESOLVED', 'ADAPTED_CHECKPOINT_RESOLVED') if current_route(events) else ('CHECKPOINT_RESOLVED', 'ADAPTATION_AUTHORIZED')
+    need(status in resolved, f'Method route is {status}')
     selected = events['selection']
     need(selected['task_intake']['sha256'] == plan['task_intake']['sha256'],
          'Method route belongs to a different task intake')
@@ -269,6 +549,32 @@ def require_method_route(root, plan):
          and all(actual >= minimum for actual, minimum in zip(scale['physical_context_um'], selected['physical_context_um'])),
          'Plan sampling or context differs from the independently selected requirements')
     checkpoint = events['checkpoint']
+    if current_route(events):
+        if status == 'ADAPTED_CHECKPOINT_RESOLVED':
+            need(plan['purpose'] == 'adaptation' and plan['method_id'] == events['proposal']['method_id'],
+                 'Plan differs from the authorized adaptation')
+            checkpoint = events['adapted_checkpoint']
+        else:
+            need(plan['purpose'] == 'baseline' and plan['method_id'] == selected['method_id'],
+                 'Plan differs from the independently selected method')
+        if checkpoint.get('status') == 'not_required':
+            need(plan['method_kind'] == 'retrieval' and not plan.get('inference_model'),
+                 'This model-backed plan needs a compatible checkpoint')
+            return
+        weights = plan.get('inference_model')
+        receipt(root, weights)
+        need(weights['sha256'] == checkpoint['sha256'], 'Plan uses a different checkpoint')
+        limitations = checkpoint_limitations(checkpoint)
+        for key, entry in endpoints.items():
+            review = checkpoint['endpoint_review'][key]
+            need(entry['supported'] == usable_endpoint(review), f'Plan support differs from verified endpoint coverage for {key}')
+            if entry['supported']:
+                need(entry['output_label'] == review['output_label'], f'Plan output label differs from verified checkpoint for {key}')
+            if key in limitations:
+                need(text(entry.get('limitation')), f'Plan must disclose the accepted limitation for {key}')
+                need(all(value in entry['limitation'] for value in endpoint_limitations(checkpoint, key)),
+                     f'Plan limitation differs from the accepted checkpoint review for {key}')
+        return
     if status == 'ADAPTATION_AUTHORIZED':
         need(plan['purpose'] == 'adaptation' and plan['method_id'] == events['proposal']['method_id'],
              'Plan differs from the authorized adaptation')
@@ -288,7 +594,7 @@ def require_method_route(root, plan):
                  'This model-backed plan needs a compatible checkpoint')
 
 
-def validate_plan(plan, root, rows, *, for_execution=False):
+def validate_plan(plan, root, rows, *, for_execution=False, new_plan=False):
  need(isinstance(plan,dict) and plan.get('schema_version')==1,'Method plan schema_version must be 1')
  for k in ['task_family','query','source_digest','method_id','purpose']:
   need(text(plan.get(k)),f'Plan needs {k}')
@@ -316,14 +622,14 @@ def validate_plan(plan, root, rows, *, for_execution=False):
  need(all(scale['model_mpp'][i]>=scale['capture_mpp'][i] for i in (0,1)),'Final tensor would imply detail finer than captured pixels')
  receipt(root,scale.get('evidence'))
  if for_execution or plan.get('method_route') is not None:
-  require_method_route(root,plan)
+  require_method_route(root,plan,new_plan=new_plan)
  return relevant
 
 def freeze(root, plan_path, registry):
  root=Path(root);root.mkdir(parents=True,exist_ok=True);plan=read(plan_path);rows=history(registry)
  route=root/METHOD_ROUTE
  if route.is_file():plan['method_route']={'path':METHOD_ROUTE,'sha256':filehash(route)}
- relevant=validate_plan(plan,root,rows,for_execution=True)
+ relevant=validate_plan(plan,root,rows,for_execution=True,new_plan=True)
  frozen={'schema_version':1,'frozen_at':now(),'plan':plan,'plan_sha256':digest(plan),'failure_ids':[r['failure_id'] for r in relevant],'registry_head':rows[-1]['record_sha256'] if rows else None}
  write_new(root/'method_plan.frozen.json',frozen);return frozen
 
@@ -438,7 +744,7 @@ def assess(root, registry=None):
  decision=check(root,registry,for_execution=False)
  frozen=read(root/'method_plan.frozen.json')
  plan=frozen['plan']
- limitations=[f"{e['id']}: {e['limitation']}" for e in plan['endpoints'] if not e['supported']]
+ limitations=[f"{e['id']}: {e['limitation']}" for e in plan['endpoints'] if text(e.get('limitation'))]
  scale=plan['scale']
  low,high=scale.get('validated_min_mpp'),scale.get('validated_max_mpp')
  if all(isinstance(v,list) and len(v)==2 and all(number(x) and x>0 for x in v) for v in (low,high)):
@@ -589,18 +895,29 @@ def main(argv=None):
  p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest='command',required=True)
  for name,help_text in (
      ('select-method','Record independent method requirements before discovery'),
+     ('decide-selection','Record the user decision on the proposed model and complete label inventory'),
      ('discover-checkpoint','Authorize and optionally run checkpoint discovery'),
      ('record-checkpoint','Record the checked checkpoint or why it falls short'),
+     ('decide-checkpoint','Record whether the user accepts a compatible checkpoint or requests adaptation research'),
      ('propose-adaptation','Record an adaptation proposal or a blocked search and return user choices'),
      ('authorize-adaptation','Record the user’s explicit authorization for the proposal'),
+     ('decide-adaptation','Record the decision to use limited existing weights, keep searching or stop'),
      ('run-adaptation','Run a fitting command only after adaptation is authorized'),
+     ('record-adapted-checkpoint','Verify coverage and evidence for the fitted checkpoint before acceptance'),
+     ('decide-adapted-checkpoint','Record the user decision on the final fitted checkpoint'),
  ):
   command=sub.add_parser(name,help=help_text)
   command.add_argument('--run-dir',type=Path,required=True)
   if name=='select-method':command.add_argument('--request',type=Path,required=True)
-  if name in ('select-method','record-checkpoint','propose-adaptation'):
+  if name in ('select-method','record-checkpoint','propose-adaptation','record-adapted-checkpoint'):
    command.add_argument('--record',type=Path,required=True)
-  if name=='authorize-adaptation':command.add_argument('--approval',required=True)
+  decisions = {'decide-selection': ['approve','stop'], 'decide-checkpoint': ['use_existing','research','stop'],
+               'decide-adaptation': ['use_existing','keep_searching','stop'],
+               'decide-adapted-checkpoint': ['use_adapted','stop']}
+  if name in decisions:command.add_argument('--decision',choices=decisions[name],required=True)
+  if name=='authorize-adaptation' or name in decisions:command.add_argument('--approval',required=True)
+  if name in ('authorize-adaptation','decide-adaptation','decide-adapted-checkpoint'):
+   command.add_argument('--accept-limitation',action='append',default=[],help='Endpoint ID whose disclosed limitation the user accepts; repeat for each')
   if name=='discover-checkpoint':
    command.add_argument('lookup',nargs=argparse.REMAINDER,help='Optional discovery command after --')
   if name=='run-adaptation':
@@ -635,16 +952,25 @@ def main(argv=None):
     return subprocess.run(lookup,check=False).returncode
   elif a.command=='record-checkpoint':
    result=record_method_route(a.run_dir,'checkpoint',read(a.record))
+  elif a.command in ('decide-selection','decide-checkpoint','decide-adaptation','decide-adapted-checkpoint'):
+   stage={'decide-selection':'selection_decision','decide-checkpoint':'checkpoint_decision',
+          'decide-adaptation':'adaptation_decision','decide-adapted-checkpoint':'adapted_decision'}[a.command]
+   result=record_method_route(a.run_dir,stage,dict(decision=a.decision,user_authorization=a.approval,
+                                                  accepted_limitations=getattr(a,'accept_limitation',[])))
   elif a.command=='propose-adaptation':
    result=record_method_route(a.run_dir,'proposal',read(a.record))
   elif a.command=='authorize-adaptation':
-   result=record_method_route(a.run_dir,'approval',{'user_authorization':a.approval})
+   result=record_method_route(a.run_dir,'approval',{'user_authorization':a.approval,'accepted_limitations':a.accept_limitation})
   elif a.command=='run-adaptation':
    result=require_adaptation_authorization(a.run_dir.resolve())
    training=a.training[1:] if a.training[:1]==['--'] else a.training
    need(training,'Supply a fitting command after --')
    print(json.dumps(result),file=sys.stderr,flush=True)
-   return subprocess.run(training,check=False).returncode
+   exit_code=subprocess.run(training,check=False).returncode
+   if exit_code:return exit_code
+   result=record_method_route(a.run_dir,'training_execution',{'command':training,'exit_code':0})
+  elif a.command=='record-adapted-checkpoint':
+   result=record_method_route(a.run_dir,'adapted_checkpoint',read(a.record))
   elif a.command=='init-history':
    initialize_history(a.registry)
    result={'status':'INITIALIZED','registry':str(a.registry)}

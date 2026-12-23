@@ -52,26 +52,74 @@ python3 tools/pathology_benchmark/session.py predict --root STUDY --run agent-1 
 ```
 ---
 ## Method Selection and Checkpoint Discovery
-For managed model runs, record the method before searching server caches or opening an earlier pipeline. Source metadata and viewer health checks may come first. Use the current task request, pathology toolbox, and independently checkable model or dataset evidence to establish the intended outputs.
+
+For new managed model runs, the method gate checks structured evidence and the user decisions for the exact selected scope. Source metadata and viewer health may be checked first. Use independent model and dataset documentation before inspecting checkpoint inventories, prior predictions or target references. The agent must verify scientific compatibility and accurately record the user's choices. The script checks the declared evidence and command sequence.
+
+### Select the method and obtain approval
+
+The request includes `required_labels`, a list of all individual requested classes or outputs. For example, a breast nuclear assessment may list nuclear instances, tumor nuclei, stromal nuclei and pooled inflammatory nuclei separately. A structure task requesting healthy glands and in-situ tumor must include both. Split a broad requested output into the actual labels and boundary definitions, and clarify ambiguous class meanings with the user before locking the route.
+
 ```sh
 python3 tools/pathology_intake.py intake --request RUN/request.json
 python3 tools/pathology_method_gate.py select-method --run-dir RUN --request RUN/request.json --record SELECTION.json
+```
+
+Supply `model`, `method_id`, `method`, `scope`, `domain`, `preprocessing`, `target_organ`, `target_stain`, `starting_weights`, `task_head`, `adaptation_route`, X/Y `model_mpp` and `physical_context_um`. Map each endpoint ID to its individual label/boundary definition in `endpoints` and to its exact intake label in `target_labels`. The target labels must cover the intake list exactly. Cite independent `evidence` as `{source, finding}` entries. Set `independent: true` only after selecting without prior pipeline or target feedback. The gate returns `WAITING_SELECTION_APPROVAL` and the proposed scope. In Codex chat, present the model, label inventory, intended scale, starting weights and adaptation route. Record the user's actual approval or a decision to stop (use `--decision stop`). A revised selection requires a new run route and preserves the earlier record.
+
+```sh
+python3 tools/pathology_method_gate.py decide-selection --run-dir RUN --decision approve --approval "User's approval of selection"
 python3 tools/pathology_method_gate.py discover-checkpoint --run-dir RUN -- LOOKUP_COMMAND ARGUMENTS
 python3 tools/pathology_method_gate.py record-checkpoint --run-dir RUN --record CHECKPOINT.json
 ```
-- **Selection.** Supply `model`, `method_id`, `method`, `scope`, `domain`, `preprocessing`, X/Y `model_mpp` and `physical_context_um`, and `endpoints` mapping each endpoint ID to its required label and boundary definition. Cite `evidence` as a list of `{source, finding}` objects. Cover the annotation meaning, training and validation domain, physical input, and architectural context. Set `independent: true` only after this work is completed without inspecting prior runs, target feedback, or checkpoint inventory. The command binds the exact run-local request.
-- **Discovery.** The wrapper checks the selection before launching the optional lookup command. Call it without a command before a lookup through a connector. Compare actual checkpoint evidence with the selected requirements, including the user's dataset exclusions. For a compatible prior pipeline, check the trained head and preprocessing as well as the encoder. In a blinded run, use only permitted implementation and provenance records. Keep prior predictions and target references out of the lookup. The script enforces the managed command order and receipt binding. The independence attestation and restrictions on external tool use are agent responsibilities.
-- **Checkpoint record.** Set `status: compatible` with the checkpoint `sha256`, `provenance`, `output_labels` keyed by endpoint ID, and `evidence` explaining why it meets the selection. Proceed to the final plan without an adaptation approval step. For `unavailable` or `incompatible`, record the search or mismatch in `evidence` and describe the `shortfall` for the user. The gate returns `ADAPTATION_RESEARCH_REQUIRED`. A retrieval plan that requires no checkpoint may record `status: not_required` with its rationale in `evidence`.
-- **Adaptation research.** Search for eligible external supervision as soon as the checkpoint falls short. Check the dataset and starting checkpoint against the user's exclusions and the benchmark. Check access, permitted use, patient or specimen independence, domain and sampling, annotation boundaries and specificity, and support for rare labels and look-alikes. Treat pooled labels, coarse annotations, and unverified registration as limits on the supervision they can provide. Plan patient-disjoint fitting, calibration, and held-out evaluation, and state what independence has been verified.
-- **Proposal record.** For a viable full or partial adaptation, set `outcome: viable` with `starting_model`, `method_id`, `approach`, `supported_scope`, `unsupported_scope`, and `validation`. Describe the supported labels and how to handle unsupported labels, including abstention where appropriate. For each entry in `datasets`, supply `source`, `role`, `label_mapping`, `license`, `overlap`, and `evidence` describing the sources and verified findings. List unresolved findings in `concerns` as objects with `finding`, `impact`, and `resolution`. In `impact`, explain whether the finding blocks download, training, or independent evaluation, or limits the result's claims. Use an empty list when no concern remains.
-- **Blocked research.** If neither a full nor a partial plan is viable, use `outcome: blocked` with `search_summary`, `remaining_gap`, and `datasets`. List the candidates checked, or use an empty list if the search yielded none. Add `verification_step` if a specific permitted action on a candidate could resolve the blocker. The gate records `ADAPTATION_BLOCKED` and rejects fitting or adaptation authorization under that record.
+
+### Check every requested endpoint
+
+The discovery wrapper checks the approved selection before executing the optional lookup command. Call it without a command before lookup through a connector. Check actual trained heads, preprocessing, provenance and exclusions. During a blinded run inspect permitted implementation and provenance records while keeping earlier predictions and references sealed.
+
+- For a model checkpoint, supply `status` (`compatible`, `incompatible`, or `unavailable`), `evidence`, `training_provenance`, and `exclusions` (`clear`, `uncertain`, or `blocked`) with `exclusion_evidence`. If available, provide the verified `sha256` and `provenance` even when only some outputs are usable. For a genuine retrieval route requiring no checkpoint, use `status: not_required` and explain the rationale.
+- Supply `endpoint_review`, keyed by the selected endpoint IDs. Each entry identifies the actual label and boundary, target-domain training/validation evidence, and candidate adaptation data or justification for direct execution. Set `label`, `boundary`, `tissue`, `stain`, `sampling`, `context`, and `validation` independently to `matched`, `limited`, `missing`, or `unknown`. Provide `training_labels`, `training_domain`, `validation_evidence`, `evidence` (including sources), and `adaptation_candidate` for every endpoint. Supply `limitation` for any gap. Provide the actual `output_label` when the endpoint is usable. A usable endpoint needs matching label, boundary, stain, sampling and context, plus matched or limited tissue compatibility. Validation or tissue limitations must be disclosed.
+- Use `status: compatible` only if all checks match for all endpoints, the dataset exclusions are clear, and `output_labels` maps the actual labels to every selected endpoint. Broad pooled classes, unfamiliar tissue or insufficient training/validation evidence require an explicit gap assessment. When a checkpoint falls short, supply `shortfall`. The gate requires adaptation research before the user can accept limited weights.
+
+For a compatible checkpoint, the gate returns `WAITING_CHECKPOINT_DECISION`. Present the full compatibility review and any optional improvement route. Record the user's decision (`use_existing`, `research`, or `stop`). Native execution uses the verified checkpoint directly after the user accepts it. A known prohibited checkpoint cannot be used as a fallback.
+
+```sh
+python3 tools/pathology_method_gate.py decide-checkpoint --run-dir RUN --decision use_existing --approval "User accepts verified checkpoint"
+```
+
+### Investigate adaptation and obtain a decision
+
+When the checkpoint falls short or the user requests adaptation research, investigate eligible supervision for every missing endpoint. Check dataset annotation meaning, access and license, patient or specimen independence, exclusions, sampling, scope, rare classes and look-alikes. Verify the permitted starting weights. Compare direct target-tissue training and intermediate task training where relevant. For incomplete direct sampling, consider a separately approved compatible scale or checkpoint before limiting the task.
+
+- For a viable plan, set `outcome: viable`, `starting_model`, `method_id`, `approach`, `supported_scope`, `unsupported_scope`, and `validation`. For blocked research, set `outcome: blocked`, `search_summary` and `remaining_gap`, and include a specific `verification_step` where applicable. Record every investigated dataset even if it cannot supervise the locked route.
+- For every entry in `datasets`, supply `source` (unique name), `role`, `label_mapping`, `license`, `overlap`, `evidence`, `endpoint_ids`, `training_eligible` (Boolean), and `concerns` (`finding`, `impact`, `resolution`, and Boolean `blocks_training` for each concern). A dataset with a fitting blocker cannot be marked eligible. Keep data access, calibration and independent evaluation constraints explicit.
+- Supply `endpoint_plan` keyed by every selected endpoint. Each entry has `strategy: adapt`, `retain`, or `unsupported` and `evidence`. For `adapt`, list eligible dataset source names in `datasets` that map to that endpoint. For `retain`, the existing checkpoint must support that endpoint. For `unsupported`, supply `limitation`. A viable proposal must adapt at least one endpoint.
+
 ```sh
 python3 tools/pathology_method_gate.py propose-adaptation --run-dir RUN --record PROPOSAL.json
-python3 tools/pathology_method_gate.py authorize-adaptation --run-dir RUN --approval "User's explicit authorization for this proposal"
-python3 tools/pathology_method_gate.py run-adaptation --run-dir RUN -- FITTING_COMMAND ARGUMENTS
 ```
-`propose-adaptation` returns the research record, checkpoint shortfall, and decision options. In Codex chat, explain the shortfall and summarize the proposed model, method, labels, datasets, and validation, or the exact gap that prevents a proposal. Report each material uncertainty and its effect. For a viable plan (`WAITING_USER`), offer to proceed with the proposed dataset and scope, keep searching, or stop adaptation. For a blocked plan, offer to keep searching or stop, and offer any recorded verification step as a way to investigate the candidate further. Give the report even if a narrower baseline is available.
-Wait for explicit authorization that covers the proposal and disclosed limitations before downloading adaptation data or fitting. Reuse existing authorization that clearly covers the same proposal. Record the decision in the run handoff and use `authorize-adaptation` and `run-adaptation` for approved fitting. A decision to search, stop, or verify a dataset leaves fitting unauthorized. When the intended endpoint, input requirements, or proposal changes, start a new route and preserve the earlier record. Commands append to `method_route.jsonl`. When moving a run to the server, preserve the route and request bytes together and keep their paths relative to the run. The final plan binds the route digest. Older proposal records remain readable.
+
+The gate returns `WAITING_ADAPTATION_DECISION` with the per-label plan and options. In Codex chat, present the candidate datasets, existing checkpoint's usable and missing outputs, the planned adaptation stages and all unresolved limitations. Offer the user these applicable choices. Approve fitting on the proposed data, use the existing checkpoint with disclosed limitations, keep searching, verify a blocked candidate, or stop. A partial proposal must explicitly identify every unsupported label and what evidence would be needed to cover it. Do not silently collapse the task to the supported class.
+
+Wait for authorization before downloading adaptation data or fitting. Reuse existing authorization only when it clearly covers that stage, proposal and limitations. Record the scope with `--accept-limitation ENDPOINT_ID` for each unsupported endpoint or retained endpoint with disclosed limitations. If the user declines fitting and accepts the existing checkpoint, `decide-adaptation --decision use_existing` requires a verified usable checkpoint and explicit acceptance of each limited/unsupported endpoint. A known prohibited or unavailable checkpoint is ineligible. Record `keep_searching` to investigate further within the locked route and submit a revised proposal for a new user decision. Use `stop` to end the route. A blocked candidate verification step does not authorize fitting. Start a new route with user approval if the locked model, scale, endpoint scope or adaptation approach changes.
+
+```sh
+python3 tools/pathology_method_gate.py authorize-adaptation --run-dir RUN --approval "User approves proposed adaptation"
+python3 tools/pathology_method_gate.py run-adaptation --run-dir RUN -- FITTING_COMMAND ARGUMENTS
+# Alternative to authorization when the user chooses available weights:
+python3 tools/pathology_method_gate.py decide-adaptation --run-dir RUN --decision use_existing --approval "User accepts existing weights" --accept-limitation ENDPOINT_ID
+```
+
+### Verify and accept fitted weights
+
+Use `run-adaptation` for the approved fitting commands; successful execution is recorded in the route. After fitting, `record-adapted-checkpoint` requires the verified `sha256`, `provenance`, `training_provenance`, `exclusions` and `exclusion_evidence`, and the same per-endpoint `endpoint_review` used for discovery. Supply run-local hash-bound JSON receipts `training_record` and `validation_record`. Both records contain `checkpoint_sha256`. The training record includes `method_id`, sorted `adapted_endpoints` and sorted `training_sources` matching the approved adaptation. The validation record contains `endpoints`, mapping every selected endpoint to its validation finding or disclosed gap. Report the actual data, checkpoint, model outputs, validation and remaining limitations. Fitting approval alone cannot authorize a final method plan.
+
+```sh
+python3 tools/pathology_method_gate.py record-adapted-checkpoint --run-dir RUN --record FITTED_CHECKPOINT.json
+python3 tools/pathology_method_gate.py decide-adapted-checkpoint --run-dir RUN --decision use_adapted --approval "User accepts fitted checkpoint"
+```
+
+The gate returns `WAITING_ADAPTED_CHECKPOINT_DECISION` after the fitted checkpoint record. Present its results and remaining limitations in Codex chat. Use `--accept-limitation ENDPOINT_ID` for each remaining limited or unsupported endpoint (or `--decision stop` to decline). A usable checkpoint and the recorded decision permit the final method plan. Its weights, endpoint IDs, supported status and actual output labels must match the accepted checkpoint. Include all limitations in the plan and report, and abstain on unsupported outputs. The gate never substitutes a user decision for verified label or geometry support. Commands append to `method_route.jsonl`; when moving a run to the server preserve the request and route together. Historical routes remain verifiable under their original rules. New plans require the approval and per-endpoint gates.
+
 For extra views, the coordinator attaches only the requested image ID from the frozen packet and repeats the same query with the accumulated approved images. Each step uses an ephemeral tool-free Codex turn. The seal records the views and thread IDs used by the replicate. The same design can retain managed Plain and Full runs. Only the declared Agent-Only slots use the manual packet. Reference release checks that the reference location was protected by the manual packet design.
 
 ---

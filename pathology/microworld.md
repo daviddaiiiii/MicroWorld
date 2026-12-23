@@ -21,7 +21,9 @@ For a new case, use a unique run ID. Keep the original task request, method sele
 ```sh
 python3 virtual-viewer/pathology_server.py run tools/pathology_intake.py intake --request runs/planning/CASE/request.json
 python3 virtual-viewer/pathology_server.py run tools/pathology_method_gate.py select-method --run-dir runs/planning/CASE --request runs/planning/CASE/request.json --record runs/planning/CASE/selection.json
+python3 virtual-viewer/pathology_server.py run tools/pathology_method_gate.py decide-selection --run-dir runs/planning/CASE --decision approve --approval "User approves the proposed selection"
 ```
+Present the label-by-label method and checkpoint review in chat. Continue with the user decisions, checkpoint discovery, and any authorized adaptation described in `harness.md#method-selection-and-checkpoint-discovery` before acquiring model inputs.
 After capture, use the configured deployment's viewer data directory (normally `virtual-viewer-data`) and canonical run location. For an ROI:
 ```sh
 python3 virtual-viewer/pathology_server.py run virtual-viewer/pipeline.py --run-dir runs/virtual_viewer/CASE prepare --data-dir virtual-viewer-data --prompt-id PROMPT --task tissue --organ ORGAN --stain STAIN --input-mpp X Y
