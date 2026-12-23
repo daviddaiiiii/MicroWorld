@@ -33,9 +33,9 @@ Select an architecture appropriate to the requested pathology task using the fol
 | Pathology Task | Model Architecture | Preferred Model or Method |
 |---|---|---|
 | Nuclear segmentation and typing | Dedicated nuclear instance-segmentation model with a type head | **CellViT-SAM-H** at the checkpoint's required sampling |
-| Structure segmentation | FM spatial tokens + dense foreground/boundary or instance decoder | **GPFM + dense decoder** |
-| WSI malignant-region localization | FM + spatial prediction head, or validated native tile-level semantic scoring | **CONCH** with matched text prompts and spatial projection, or a supervised spatial head when adaptation is needed |
-| WSI classification (e.g. subtype or diagnosis) | FM tile features + task-trained MIL head | **GPFM + ABMIL or CLAM** as learned-attention baselines |
+| Structure segmentation | FM spatial tokens + dense foreground/boundary or instance decoder | **GPFM or Virchow2 + dense decoder** |
+| WSI malignant-region localization | FM + spatial prediction head, or validated native tile-level semantic scoring | **CONCH** with matched text prompts and spatial projection, or **Virchow2 + spatial prediction head** |
+| WSI classification (e.g. subtype or diagnosis) | FM tile features + task-trained MIL head | **GPFM + ABMIL or CLAM** as learned-attention baselines, or **CONCH + task-trained MIL head** as an alternative requiring matched validation |
 
 These suggestions are starting points supported by particular experiments. Check the actual checkpoint's labels, tissue, stain, spatial resolution and validation before choosing a method for a new specimen. For example, MaxMIL is suitable for sparse focal disease, while more distributed slide-level signals can benefit from learned attention and spatial context.
 For segmentation, choose masks at the intended anatomical level and a compatible dense decoder. For classification, use suitable object, ROI or slide labels. Test classifier-only adaptation when existing geometry is adequate. When geometry also needs improvement, adapt the decoder and classifier jointly. Begin with a frozen FM encoder where practical, then consider encoder fine-tuning if the frozen representation falls short. If target supervision is unavailable, follow the partial-scope or blocked-adaptation route in AGENTS.md.
@@ -62,7 +62,7 @@ Use this catalog to match datasets, model outputs, and input requirements. See t
 | **GZMH-GLAND V2** | Breast H&E benign and malignant gland contours, with corrected source sampling of approximately 0.253 µm/px in our experiment. |
 | **UNMaSk DCIS** | Breast H&E tiles with expert whole-duct DCIS contours; exact source MPP and patient grouping require verification. |
 | **TIGER** | Breast H&E WSI/ROI annotations of tissue compartments (including healthy glands and in-situ tumor) and immune cells. The TCGA-derived subset includes BCSS and NuCLS annotations. |
-| **BEETLE** | Breast H&E WSI masks for invasive epithelium, pooled non-invasive epithelium, necrosis and other tissue. Includes TIGER and TCGA-BRCA cases. |
+| **BEETLE** | Breast H&E WSI masks for invasive epithelium, pooled non-invasive epithelium, necrosis and other tissue.  |
 | **TCGA-BRCA** | Breast cancer H&E whole slides with associated clinical and genomic data; dense pathology masks require separate annotations. |
 
 ---
