@@ -40,7 +40,7 @@ Follow the source workflow in `../AGENTS.md#choose-source-workflow` and virtual 
 ---
 
 ## 3 Whole-Slide-Level Tasks
-Use the model catalogue in `main.md#2-pathology-models` to match the model and task head to the target class, organ, stain, physical sampling, and field of view. Possible endpoints can include:
+Use the model catalogue in `main.md#pathology-models-catalog` to match the model and task head to the target class, organ, stain, physical sampling, and field of view. Possible endpoints can include:
 1. *Is the target present on the slide?* In this case, a slide-level classifier or a validated rule for aggregating tissue evidence is needed. Take a look at section 3.1 to deliver a slide-level score and decision
 2. *Which parts of the slide should be reviewed for the target?* Use spatially aligned class scores from a compatible model. Follow Section 3.2 to deliver a score raster, binary proposal mask, and heatmap.
 When both endpoints are requested, plan, validate, and report them separately. The fraction of tissue flagged estimates the review footprint. A region proposal identifies tissue for review, with boundary precision limited by the underlying spatial evidence.
