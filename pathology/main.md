@@ -33,14 +33,9 @@ Select an architecture appropriate to the requested pathology task using the fol
 | Pathology Task | Model Architecture | Preferred Model or Method |
 |---|---|---|
 | Nuclear segmentation and typing | Dedicated nuclear instance-segmentation model with a type head | **CellViT-SAM-H** at the checkpoint's required sampling |
-| Nuclear segmentation using a general-purpose foundation model (FM) | FM spatial tokens + dense instance decoder | **CONCH + dense decoder** |
-| Structure classification | FM + supervised classifier using the relevant ROI or object context | **UNI2-h** |
 | Structure segmentation | FM spatial tokens + dense foreground/boundary or instance decoder | **GPFM + dense decoder** |
-| Tissue-compartment segmentation | FM spatial tokens + semantic decoder with sufficient regional context | **Virchow2 + spatial RRT-style decoder** |
-| WSI region segmentation | FM + supervised spatial prediction head with coordinate-aware projection or stitching | **Virchow2 + spatial prediction head** trained on compatible region annotations |
 | WSI malignant-region localization | FM + spatial prediction head, or validated native tile-level semantic scoring | **CONCH** with matched text prompts and spatial projection, or a supervised spatial head when adaptation is needed |
 | WSI classification (e.g. subtype or diagnosis) | FM tile features + task-trained MIL head | **GPFM + ABMIL or CLAM** as learned-attention baselines |
-| WSI focal metastasis classification | FM tile features + multiple-instance learning (MIL) | **GPFM + MaxMIL** |
 
 These suggestions are starting points supported by particular experiments. Check the actual checkpoint's labels, tissue, stain, spatial resolution and validation before choosing a method for a new specimen. For example, MaxMIL is suitable for sparse focal disease, while more distributed slide-level signals can benefit from learned attention and spatial context.
 For segmentation, choose masks at the intended anatomical level and a compatible dense decoder. For classification, use suitable object, ROI or slide labels. Test classifier-only adaptation when existing geometry is adequate. When geometry also needs improvement, adapt the decoder and classifier jointly. Begin with a frozen FM encoder where practical, then consider encoder fine-tuning if the frozen representation falls short. If target supervision is unavailable, follow the partial-scope or blocked-adaptation route in AGENTS.md.
