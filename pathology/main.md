@@ -57,13 +57,12 @@ Before fitting or inference, apply the following checks to the chosen method and
 ---
 
 # Pathology Dataset Catalog
-Use this catalog to match datasets, model outputs, and input requirements. See the task instruction in `task.md` for execution. Carry any dataset directions from the user in the agent prompt. Record the datasets and split roles actually used as part of the method record `../AGENTS.md#choose-and-verify-method`. **This catalog emphasizes breast H&E and includes multi-organ and colorectal nuclear datasets for task-specific transfer.** For other tissues, research eligible datasets and follow the adaptation approval workflow before downloading data or fitting.
+Use this catalog to match datasets, model outputs, and input requirements. See the task instruction in `task.md` for execution. Carry any dataset directions from the user in the agent prompt. Record the datasets and split roles actually used as part of the method record `../AGENTS.md#choose-and-verify-method`. **This catalog emphasizes breast H&E and includes multi-organ nuclear datasets for task-specific transfer.** For other tissues, research eligible datasets and follow the adaptation approval workflow before downloading data or fitting.
 
 | Dataset | Description |
 | --- | --- |
 | **PanNuke** | Multi-organ H&E nuclear instance masks with five phenotypes (neoplastic, inflammatory, connective, dead and epithelial) across 19 tissues. |
 | **NuCLS** | Breast H&E nuclear detection and phenotype annotations derived from TCGA-BRCA, containing both bounding boxes and segmentation contours. |
-| **CoNSeP** | Colorectal H&E nuclear instance masks and phenotype labels, including epithelial, inflammatory and stromal cell types. |
 | **BC-MultiSet** | Breast carcinoma H&E nuclear instances and three classes (tumor, fibroblast/stromal and pooled inflammatory) at nominal 40×. |
 | **GZMH-GLAND V2** | Breast H&E benign and malignant gland contours, with corrected source sampling of approximately 0.253 µm/px in our experiment. |
 | **UNMaSk DCIS** | Breast H&E tiles with expert whole-duct DCIS contours; exact source MPP and patient grouping require verification. |
@@ -77,7 +76,6 @@ Use this catalog to match datasets, model outputs, and input requirements. See t
 The model entries and figures below document input scale, modality, and output labels. Follow the `task.md` for compatibility checks and execution.
 
 ## Segmentation Models
-
 ### CellViT
 **Primary paper:** CellViT: Vision Transformers for Precise Cell Segmentation and Classification (https://arxiv.org/abs/2306.15350). **Code:** TIO-IKIM/CellViT (https://github.com/TIO-IKIM/CellViT).
 CellViT is an end-to-end **nuclei/cell instance-segmentation and classification model**, that is task-specific and dense, not a general pathology encoder. It uses a Vision Transformer encoder in a U-Net-shaped architecture and predicts segmentation maps, object centroids, and cell-type labels.
@@ -90,6 +88,8 @@ CellViT is an end-to-end **nuclei/cell instance-segmentation and classification 
 **When to choose it:** choose CellViT when the required output is individual nuclei, centroids, or the five PanNuke-like phenotype classes in H&E at a matched scale. It is the strongest fit for nuclei and cell-proxy instance segmentation/classification. It is not the primary choice for gland segmentation, tissue-compartment segmentation, or WSI diagnosis. On PanNuke three-fold evaluation, CellViT-SAM-H reported mean PQ 0.50 and detection F1 0.83; it was also run without fine-tuning on MoNuSeg as an external nuclear-instance test. This is evidence for nuclear-object detection/separation, including crowded fields, not for semantic tissue masks, glands, molecular prediction, or a slide diagnosis. Its own paper identifies small dead nuclei as difficult, and its phenotype labels should not be reinterpreted as comprehensive immune or cell-body phenotyping.
 **Strengths:** directly targets crowded nuclei and object separation; predicts cell classes as well as masks; supports WSI-wide cell localization; uses weighted sampling for difficult nuclei.
 **Limitations:** specialized for nuclei/cell objects; sensitive to stain normalization, tissue type, magnification, and checkpoint selection; PanNuke labels do not establish complete cell-body segmentation in every tissue; requires dense annotations and task-specific training.
+
+---
 
 ## MIL Models
 ### ABMIL (Attention-Based Multiple-Instance Learning)
@@ -127,6 +127,8 @@ MaxMIL is a pooling baseline rather than a separately pretrained architecture: a
 **Training procedure:** MaxMIL has no independent paper corpus, scanner exposure, stain range, magnification, or encoder. Only the tile-level classifier is trained from slide labels; during positive-bag training, effectively the highest-scoring tile receives the decisive gradient. Therefore every technical claim—whether it sees H&E/IHC, breast/lymph-node/prostate tissue, 20×/40× tiles, or foundation-model features—belongs to the downstream pipeline, not to MaxMIL itself.
 **Strengths:** it is a valuable, low-parameter baseline for focal-lesion tasks where one small, high-confidence malignant/metastatic tile should determine the slide label. It is especially worth testing for CAMELYON-like lymph-node metastasis, **sparse** micrometastases, or other “at least one positive focus” endpoints, because mean pooling can average the signal away. It is computationally simple, transparent about its decision rule, and useful as a diagnostic: a large MaxMIL-over-MeanMIL gain indicates a focal rather than diffuse target.
 **Limitations:** MaxMIL ignores all but the winning instance, is highly vulnerable to one false-positive artefact, and discards tumour burden, heterogeneity, and spatial distribution. It is a poor default for diffuse disease, subtype, grade, molecular, or survival tasks whose evidence spans many tiles; in a recent pathology benchmark, MeanMIL was better on TCGA-NSCLC and VisioMel, where tumour commonly occupied more than 80% of tissue. It also typically needs more labelled WSIs than its apparent simplicity suggests because only one instance per bag drives the decision. MaxMIL’s winning tile is a hypothesis for review—not a lesion mask or proof of localisation.
+
+---
 
 ## Foundation Models
 The foundation models learn general-purpose pathology representations. They usually require a downstream classifier, MIL aggregator, or dense decoder.
