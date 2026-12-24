@@ -16,8 +16,9 @@ struct ContentView: View {
                 Menu {
                     Button("Open Workspace", systemImage: "folder", action: store.openWorkspace)
                     Button("Open Conversation History", systemImage: "bubble.left.and.bubble.right", action: store.openHistory)
+                        .disabled(store.showingVirtualSlides)
                     Button("Open Codex", systemImage: "terminal", action: store.openCodex)
-                        .disabled(store.connection == nil)
+                        .disabled(!store.canOpenAgent)
                     if store.connection != nil {
                         Divider()
                         Button("Disconnect", systemImage: "eject") { Task { await store.disconnect() } }
@@ -57,11 +58,20 @@ struct ContentView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
+                    sidebarHeading("Workspace")
                     if store.connection != nil {
-                        sidebarHeading("Workspace")
                         ForEach(ToolTab.allCases) { tab in navigationRow(tab) }
-                        Divider().padding(.vertical, 11)
+                    } else {
+                        navigationRow(.observe)
                     }
+                    SidebarRow(selected: store.showingVirtualSlides, action: store.selectVirtualSlides) {
+                        Image(systemName: "square.stack")
+                            .foregroundStyle(store.showingVirtualSlides ? Color.microworldAccent : .secondary)
+                            .frame(width: 20)
+                        Text("Virtual Slides").font(.callout.weight(store.showingVirtualSlides ? .semibold : .regular))
+                    }
+                    .accessibilityIdentifier("workspace-virtual-slides")
+                    Divider().padding(.vertical, 11)
                     HStack(spacing: 8) {
                         sidebarHeading("Microscopes")
                         Spacer()
@@ -103,11 +113,12 @@ struct ContentView: View {
     }
 
     private func navigationRow(_ tab: ToolTab) -> some View {
-        SidebarRow(selected: store.tab == tab, action: { store.tab = tab }) {
+        let selected = !store.showingVirtualSlides && store.tab == tab
+        return SidebarRow(selected: selected, action: { store.selectPhysicalTab(tab) }) {
             Image(systemName: tab.icon)
-                .foregroundStyle(store.tab == tab ? Color.microworldAccent : .secondary)
+                .foregroundStyle(selected ? Color.microworldAccent : .secondary)
                 .frame(width: 20)
-            Text(tab.title).font(.callout.weight(store.tab == tab ? .semibold : .regular))
+            Text(tab.title).font(.callout.weight(selected ? .semibold : .regular))
         }
         .accessibilityIdentifier("workspace-\(tab.rawValue)")
     }
@@ -190,6 +201,21 @@ struct ContentView: View {
     }
 
     private var detail: some View {
+        ZStack {
+            physicalDetail
+                .opacity(store.showingVirtualSlides ? 0 : 1)
+                .allowsHitTesting(!store.showingVirtualSlides)
+                .accessibilityHidden(store.showingVirtualSlides)
+            if store.showingVirtualSlides || store.virtualViewer.isReady {
+                VirtualWorkspaceView(runtime: store.virtualViewer)
+                    .opacity(store.showingVirtualSlides ? 1 : 0)
+                    .allowsHitTesting(store.showingVirtualSlides)
+                    .accessibilityHidden(!store.showingVirtualSlides)
+            }
+        }
+    }
+
+    private var physicalDetail: some View {
         VStack(spacing: 0) {
             if !store.message.isEmpty {
                 Label(store.message, systemImage: "exclamationmark.triangle")

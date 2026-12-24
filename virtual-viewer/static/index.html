@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MicroWorld · Virtual Viewer</title>
+<script>
+// The viewer needs its local image service, including when opened from a file link.
+if (location.protocol === 'file:') location.replace('http://127.0.0.1:18767/');
+if (new URLSearchParams(location.search).get('embedded') === '1') document.documentElement.dataset.microworldShell = 'desktop';
+</script>
+<link rel="stylesheet" href="/theme/microworld.css"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/microworld-workspace.css"></head>
+<body>
+<header><div class="brand"><img src="/theme/icon.png" alt="" class="brand-icon"><strong>MicroWorld</strong><span class="divider"></span><span>Virtual Slides</span></div><small id="workspace-location">LOCAL WORKSPACE</small></header>
+<main>
+ <aside class="library">
+  <div class="eyebrow">YOUR WORKSPACE</div><h2>Slide library</h2>
+  <label id="workspace-source-row" class="workspace-source" hidden>Slide storage<select id="workspace-source"><option value="local">This Mac</option><option value="server">GPU server</option></select></label>
+  <div id="server-connection" class="server-connection" hidden><p id="server-connection-status" role="status" aria-live="polite">Connecting to the GPU server…</p><button id="server-connection-action" type="button">Disconnect</button></div>
+  <p class="muted" id="library-location">Full slides, ready to explore.</p><div id="slides"></div>
+  <section><div class="eyebrow">LAYERS</div><label class="check"><input type="checkbox" id="annotations" checked> Dataset annotations</label><p class="hint">Supplied reference outlines. Not agent predictions.</p><label class="check"><input type="checkbox" id="agent-outline" checked> Agent viewing area</label></section>
+  <section><div class="eyebrow">SAVED REGIONS</div><div id="history" class="history"><p class="hint">Draw a region to save it here.</p></div></section>
+  <div class="local-note"><span class="dot"></span> <span id="service-location">Image service</span><br><small id="storage-location">Connecting to slide storage…</small></div>
+ </aside>
+ <div class="workspace">
+  <div class="slide-heading"><h1 id="slide-title">Open a slide to begin</h1><div class="slide-actions"><span id="ready" class="badge">No slide selected</span><button id="open-upload" class="primary">＋ Add slide</button></div></div>
+  <div class="toolbar"><div class="segmented"><button id="pan" class="active">↔ Explore</button><button id="roi">▧ Select ROI</button></div><button id="home" title="Show the whole slide">Fit slide</button><button id="zoom-in" aria-label="Zoom in">＋</button><button id="zoom-out" aria-label="Zoom out">−</button><span class="toolbar-space"></span><label class="check"><input type="checkbox" id="follow"> Follow agent</label></div>
+  <div id="stage"><div id="viewer"></div><svg id="outlines" aria-hidden="true"></svg><div id="empty"><span>◉</span><h2>Explore a digital slide</h2><p>Add a whole-slide image, JPEG or PNG.<br>Zoom, navigate and save regions of interest.</p></div><div id="selection-tip" hidden>Drag a rectangle. Your selection is saved automatically.</div></div>
+  <footer><span id="coordinates">Level-0 pixel coordinates</span><span id="scale">Scale unknown</span></footer>
+ </div>
+ <aside class="inspector"><div class="eyebrow">SHARED CONTEXT</div><h2>Current selection</h2><div id="selection-empty" class="empty-card">Select an area of the slide.<br><span>Your ROI is saved automatically.</span></div><div id="selection-card" hidden><img id="roi-preview" alt="Retained selected region"><div id="roi-details"></div><button id="clear">Clear selection</button></div><p id="status" role="status" aria-live="polite">Ready to explore.</p>
+  <section class="analysis-note" aria-live="polite"><div class="eyebrow">ANALYSIS</div><span id="analysis-badge" class="badge">NO ANALYSIS YET</span><p id="analysis-status">Verified model results will appear here.</p><p id="analysis-detail" class="hint"></p><div id="analysis-links" hidden><a id="analysis-overlay" target="_blank" rel="noopener">Reviewed overlay</a> · <a id="analysis-report" target="_blank" rel="noopener">Report</a></div></section>
+  <section class="agent-lens" aria-labelledby="agent-lens-title">
+   <div class="agent-lens-heading"><span id="agent-lens-title" class="eyebrow">AGENT LENS</span><span class="agent-readonly">Virtual camera</span></div>
+   <div id="objectives" class="segmented" aria-label="Virtual objective"><button data-objective="2.5">2.5×</button><button data-objective="5">5×</button><button data-objective="10">10×</button><button data-objective="20">20×</button><button data-objective="40" class="active">40×</button><button data-objective="60">60×</button></div>
+   <p id="camera-scale" class="hint">40× reference field: 500 × 375 µm</p>
+   <form id="memory-calibration" hidden><p class="hint">Source scale is missing. Record it before scanning.</p><label>X µm/pixel<input id="mpp-x" type="number" min="0.000001" step="any" required></label><label>Y µm/pixel<input id="mpp-y" type="number" min="0.000001" step="any" required></label><label>Scale source<input id="mpp-source" required placeholder="e.g. scanner record or measured calibration"></label><button>Record scale</button></form>
+   <canvas id="agent-map" width="600" height="400" aria-label="Captured map with current field highlighted"></canvas>
+   <div id="agent-preview-frame" class="agent-preview-frame" aria-busy="false">
+    <img id="agent-preview" alt="Agent's current slide view" draggable="false" hidden>
+    <div id="agent-preview-message" class="agent-preview-message">The agent's view will appear here.</div>
+   </div>
+   <p id="agent-status" class="hint" role="status">No agent navigation yet.</p>
+   <div class="scan-actions"><button id="capture-field">Capture field</button><button id="move-roi">Go to ROI</button></div>
+   <label class="scan-label">Task scope<select id="scan-task"><option value="nuclear">Nuclear / cell ROI</option><option value="structure">Structure ROI</option><option value="tissue">Tissue ROI</option><option value="wsi">Whole slide</option></select></label>
+   <label class="scan-label">Context margin (µm)<input id="scan-margin" type="number" min="0" value="0"></label>
+   <label class="scan-label">Seconds per field<input id="scan-interval" type="number" min="0.1" max="10" step="0.1" value="0.5"></label>
+   <div class="scan-actions"><button id="scan-start">Scan into memory</button><button id="scan-pause" disabled>Pause</button><button id="scan-resume" disabled>Resume</button><button id="scan-cancel" disabled>Cancel</button></div>
+   <p id="scan-status" class="hint" role="status">No scan planned.</p>
+  </section>
+  <section aria-labelledby="memory-title">
+   <div class="agent-lens-heading"><span id="memory-title" class="eyebrow">AGENT MEMORY</span><span id="memory-count" class="agent-readonly">0 captures</span></div>
+   <p class="hint">Only captured regions are available to the agent and models. Unseen areas remain blank.</p>
+   <button id="clear-memory" class="danger" type="button" disabled>Clear Agent Memory</button>
+   <p class="hint">Starts a fresh capture session. Your slide, selection, and completed evidence bundles are preserved.</p>
+   <label class="memory-view">View<select id="memory-fit"><option value="area">Current captured area</option><option value="all">All captures</option></select></label>
+   <img id="memory-mosaic" alt="Mosaic of captured regions only" hidden>
+   <div id="memory-captures" class="memory-captures"></div>
+  </section>
+  <section><div class="eyebrow">SOURCE RECORD</div><dl id="metadata"></dl><details><summary>Citations & provenance</summary><pre id="provenance">No source selected.</pre></details></section>
+ </aside>
+</main>
+<dialog id="upload-dialog"><form id="upload-form">
+ <div class="eyebrow">ADD TO WORKSPACE</div><h2>Add a slide</h2>
+ <div class="source-tabs"><button type="button" id="source-local" class="active">Upload from Mac</button><button type="button" id="source-server" hidden>Choose from server</button></div>
+ <section id="local-source-panel" class="source-panel"><p id="local-upload-description">Upload a single-file WSI, JPEG, or PNG from this Mac to the workspace.</p><label>Slide file<input id="file" name="file" type="file" required accept=".tif,.tiff,.svs,.ndpi,.scn,.bif,.png,.jpg,.jpeg"></label><label>Source URL <span>(optional)</span><input name="source_url" type="url" placeholder="https://…"></label><label>Citation <span>(optional)</span><input name="citation" placeholder="Dataset or publication"></label><label>License <span>(optional)</span><input name="license" placeholder="Unknown"></label><p id="upload-progress" role="status"></p><div class="dialog-actions"><button type="button" id="close-upload" class="close-upload">Cancel</button><button class="primary" id="upload-submit" type="submit">Upload slide</button></div></section>
+ <section id="server-source-panel" class="source-panel" hidden><p>Choose a slide already stored on the server. It will be indexed in place; the WSI will not be downloaded to this Mac or copied.</p><div class="server-browser-toolbar"><button type="button" id="server-root">Server storage</button><span id="server-breadcrumb"></span></div><label>Filter this folder<input id="server-search" type="search" placeholder="Type part of a folder or slide name"></label><div id="server-list" class="server-list" role="listbox" aria-label="Server slide files"></div><p id="server-progress" role="status"></p><label>Source URL <span>(optional)</span><input id="server-source-url" type="url" placeholder="https://…"></label><label>Citation <span>(optional)</span><input id="server-citation" placeholder="Dataset or publication"></label><label>License <span>(optional)</span><input id="server-license" placeholder="Unknown"></label><div class="dialog-actions"><button type="button" class="close-upload">Cancel</button><button class="primary" id="server-import" type="button" disabled>Open selected slide</button></div></section>
+</form></dialog>
+<script src="/vendor/openseadragon.min.js"></script><script src="/static/app.js"></script><script src="/static/memory.js"></script>
+</body></html>

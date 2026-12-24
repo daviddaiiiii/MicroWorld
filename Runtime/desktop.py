@@ -78,6 +78,10 @@ def configure_project(root, workspace, history):
     if not codex_config.exists():
         trusted = "\n[projects." + json.dumps(str(workspace), ensure_ascii=False) + "]\ntrust_level = \"trusted\"\n"
         write_atomic(codex_config, project_config + trusted)
+    if not sys.platform.startswith("linux") and ((root / "AGENTS.md").is_file() or
+            (RESOURCES / "VirtualViewer/AGENTS.md").is_file()):
+        from virtual_agent import configure as configure_virtual
+        configure_virtual(root)
 
 
 def connection_request(url, action, *, token=None, takeover=False, timeout=4):
