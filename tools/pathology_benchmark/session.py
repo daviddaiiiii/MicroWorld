@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from base64 import b64encode
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ if not __package__:
 
 from pathology_method_gate import (DEFAULT_REGISTRY, digest, filehash, need, read,
                                    receipt, require_task_intake, text, verify_result, write_new)
+from pathology_benchmark.packet import CODEX_PACKET, packet_for
 
 DESIGN = "benchmark.frozen.json"
 SEAL = "sealed.json"
@@ -54,13 +56,23 @@ def init(root, plan):
                  and runs[baseline].get("arm") == "plain", "Full needs its own declared Plain baseline")
             paired.append(baseline)
     need(len(paired) == len(set(paired)), "Use a distinct Plain baseline slot for each Full run")
-    manual = "agent_only_packet" in plan
-    if manual:
+    legacy_packet = "agent_only_packet" in plan
+    transport = plan.get("transport", API_KEY)
+    need(transport in (API_KEY, CHATGPT, CODEX_PACKET), "Unknown benchmark model transport")
+    if legacy_packet or transport == CODEX_PACKET:
         from pathology_benchmark.packet import validate_packet
 
+    if legacy_packet:
         need(any(spec["arm"] == "agent_only" for spec in runs.values()), "Manual packets need an Agent-Only run")
         validate_packet(plan["agent_only_packet"])
-    managed = not manual or any(spec["arm"] == "full" for spec in runs.values())
+    if transport == CODEX_PACKET:
+        config = plan.get("codex_packet")
+        validate_packet(config, manual=isinstance(config, dict) and "images" in config)
+        need("max_output_tokens" not in plan, "Codex packet usage does not support max_output_tokens")
+    else:
+        need("codex_packet" not in plan, "Freeze transport: codex_packet for the signed-in Codex runner")
+    model_arms = [spec["arm"] for spec in runs.values() if spec["arm"] != "plain"]
+    managed = any(packet_for(plan, arm) is None or "images" not in packet_for(plan, arm) for arm in model_arms)
     if managed:
         views = plan.get("views")
         initial = plan.get("initial_views")
@@ -70,17 +82,16 @@ def init(root, plan):
              and len(set(initial)) == len(initial), "Declare the starting views")
         budget = plan.get("additional_view_budget")
         need(type(budget) is int and 0 <= budget <= len(views) - len(initial), "Invalid frozen navigation budget")
-    transport = plan.get("transport", API_KEY)
-    need(transport in (API_KEY, CHATGPT), "Unknown benchmark model transport")
-    if managed and transport == CHATGPT:
+    hosted = any(packet_for(plan, arm) is None for arm in model_arms)
+    if hosted and transport == CHATGPT:
         need("max_output_tokens" not in plan, "ChatGPT plan usage does not support max_output_tokens")
-    elif managed:
+    elif hosted:
         need(type(plan.get("max_output_tokens")) is int and plan["max_output_tokens"] > 0,
              "Declare the per-response token budget")
     need(plan.get("reasoning_effort") in (None, "minimal", "low", "medium", "high", "xhigh"),
          "Invalid reasoning effort")
     frozen = {"plan": plan, "sha256": digest(plan), "launcher_sha256": filehash(__file__)}
-    if manual:
+    if legacy_packet or transport == CODEX_PACKET:
         frozen["packet_launcher_sha256"] = filehash(Path(__file__).with_name("packet.py"))
     root.mkdir(mode=0o700, exist_ok=False)
     write_new(root / DESIGN, frozen)
@@ -90,9 +101,9 @@ def design(root):
     frozen = read(root / DESIGN)
     need(digest(frozen["plan"]) == frozen["sha256"], "Frozen benchmark changed")
     need(frozen["launcher_sha256"] == filehash(__file__), "Benchmark launcher changed after freeze")
-    if "agent_only_packet" in frozen["plan"]:
+    if "agent_only_packet" in frozen["plan"] or frozen["plan"].get("transport") == CODEX_PACKET:
         need(frozen["packet_launcher_sha256"] == filehash(Path(__file__).with_name("packet.py")),
-             "Agent-Only packet launcher changed after freeze")
+             "Codex packet launcher changed after freeze")
     return frozen["plan"], frozen["sha256"]
 
 
@@ -142,6 +153,22 @@ def seal_plain(root, run, method_run, prediction, worker, registry):
     write_new(directory / "prediction.json", value)
     seal(root, run, "complete", prediction=ref(directory, directory / "prediction.json"),
          worker_result=proof, method_run=str(method_run.resolve()))
+
+
+def paired_plain(root, plan, run):
+    paired = plan["runs"][run]["paired_plain"]
+    baseline = read_seal(root, paired)
+    need(baseline["status"] == "complete" and baseline.get("worker_result", {}).get("status") == "INFERENCE_BOUND"
+         and text(baseline.get("method_run")), "The paired Plain result must be verified and sealed first")
+    directory = run_directory(root, paired)
+    path = receipt(directory, baseline["prediction"])
+    prediction = path.read_bytes()
+    need(hashlib.sha256(prediction).hexdigest() == baseline["prediction"]["sha256"],
+         "Paired Plain prediction changed while preparing review")
+    need(isinstance(json.loads(prediction), dict), "The paired Plain prediction must be a JSON object")
+    seal_bytes = (directory / SEAL).read_bytes()
+    need(json.loads(seal_bytes) == baseline, "Paired Plain seal changed while preparing review")
+    return baseline, prediction.decode(), hashlib.sha256(seal_bytes).hexdigest()
 
 
 def view(assets, plan, key):
@@ -218,8 +245,8 @@ def predict(root, run, assets, send=None):
     directory = run_directory(root, run)
     spec = plan["runs"][run]
     need(spec["arm"] in ("agent_only", "full"), "Plain predictions must come from an isolated worker")
-    need(spec["arm"] != "agent_only" or "agent_only_packet" not in plan,
-         "This benchmark must use predict --codex-executable for Agent-Only")
+    need(packet_for(plan, spec["arm"]) is None,
+         "This benchmark must use predict --codex-executable for its Codex packet")
     transport = plan.get("transport", API_KEY)
     if send is None:
         credential(transport)
@@ -230,11 +257,8 @@ def predict(root, run, assets, send=None):
     inputs = [{"role": "developer", "content": "Return the prediction as JSON. " + plan["output_format"]},
               {"role": "user", "content": plan["query"]}]
     if spec["arm"] == "full":
-        paired = spec["paired_plain"]
-        baseline = read_seal(root, paired)
-        need(baseline["status"] == "complete", "The paired Plain result must be sealed first")
-        path = receipt(run_directory(root, paired), baseline["prediction"])
-        inputs.append({"role": "user", "content": "Frozen Plain prediction for this pair:\n" + path.read_text()})
+        _, prediction, _ = paired_plain(root, plan, run)
+        inputs.append({"role": "user", "content": "Frozen Plain prediction for this pair:\n" + prediction})
     seen = set(plan["initial_views"])
     for key in plan["initial_views"]:
         inputs.append({"role": "user", "content": view(assets, plan, key)})
@@ -338,9 +362,17 @@ def verify_study_snapshot(root, plan, sha, registry):
     need(completed, "A sealed-study audit needs at least one completed prediction")
     response_ids = [response for entry in seals.values() for response in entry.get("response_ids", [])]
     need(len(response_ids) == len(set(response_ids)), "Prediction sessions reused a model response")
-    if "agent_only_packet" in plan:
-        need(all(entry["arm"] != "agent_only" or entry.get("transport") == "codex_packet" for entry in completed),
-             "Agent-Only prediction was not sealed by the packet runner")
+    for entry in completed:
+        if packet_for(plan, entry["arm"]) is None:
+            continue
+        need(entry.get("transport") == CODEX_PACKET, "Prediction was not sealed by the Codex packet runner")
+        if entry["arm"] == "full":
+            paired = plan["runs"][entry["run"]]["paired_plain"]
+            baseline = seals[paired]
+            need(entry.get("paired_plain") == paired and baseline["status"] == "complete"
+                 and entry.get("paired_plain_sha256") == baseline["prediction"]["sha256"]
+                 and entry.get("paired_plain_seal_sha256") == filehash(root / paired / SEAL),
+                 "Full Codex review does not bind its verified paired Plain prediction")
     verify_full_regions(plan, seals, registry)
     return {"design_sha256": sha, "runs": {run: filehash(root / run / SEAL) for run in seals}}
 
@@ -348,11 +380,20 @@ def verify_study_snapshot(root, plan, sha, registry):
 def release_reference(root, reference, destination, registry=DEFAULT_REGISTRY, *, verify_sealed_study=False):
     """Copy the reference for scoring independently of prediction status."""
     plan, sha = design(root)
-    if "agent_only_packet" in plan:
+    configs = [packet_for(plan, arm) for arm in ("agent_only", "full")
+               if any(spec["arm"] == arm for spec in plan["runs"].values())]
+    if any(config is not None for config in configs):
         from pathology_benchmark.packet import protected_paths
 
-        need(any(reference.resolve().is_relative_to(path) for path in protected_paths(plan["agent_only_packet"])),
+        need(all(any(reference.resolve().is_relative_to(path) for path in protected_paths(config))
+                 for config in configs if config is not None),
              "Reference location was not protected by the packet design")
+        if plan.get("transport") == CODEX_PACKET:
+            for run, spec in plan["runs"].items():
+                config = packet_for(plan, spec["arm"])
+                if config is not None and not (root / run / SEAL).is_file():
+                    need(any(destination.resolve().is_relative_to(path) for path in protected_paths(config)),
+                         "Keep the evaluation destination protected while Codex packet runs remain open")
     need(not destination.resolve().is_relative_to(root.resolve()),
          "References belong in a separate evaluation directory")
     snapshot = verify_study_snapshot(root, plan, sha, registry) if verify_sealed_study else None
@@ -379,9 +420,9 @@ def sign_in_and_predict(args):
     spec = plan["runs"][args.run]
     need(spec["arm"] in ("agent_only", "full") and not directory.exists(),
          "ChatGPT sign-in needs a fresh Agent-Only or Full run")
+    need(packet_for(plan, spec["arm"]) is None, "Use the signed-in Codex packet runner for this run")
     if spec["arm"] == "full":
-        baseline = read_seal(args.root, spec["paired_plain"])
-        need(baseline["status"] == "complete", "The paired Plain result must be sealed first")
+        paired_plain(args.root, plan, args.run)
     sdk = args.chatgpt_devkit / "packages" / "local" / "dist" / "oauth.js"
     need(sdk.is_file(), "Build the official Sign in with ChatGPT DevKit before running inference")
     launcher = Path(__file__).resolve()
@@ -417,7 +458,7 @@ def main(argv=None):
         elif name == "predict":
             command.add_argument("--inputs", type=Path, required=True)
             command.add_argument("--codex-executable", type=Path,
-                                 help="Run the frozen manual Agent-Only packet using signed-in Codex.")
+                                 help="Run a frozen Agent-Only or Full packet using signed-in Codex.")
             command.add_argument("--chatgpt-devkit", type=Path,
                                  help="Start the official browser sign-in on this computer.")
             command.add_argument("--chatgpt-node", type=Path,
@@ -441,12 +482,16 @@ def main(argv=None):
         if args.command == "init":
             init(args.root, read(args.plan))
         elif args.command == "predict":
-            if args.codex_executable:
+            plan, _ = design(args.root)
+            run_directory(args.root, args.run)
+            if args.codex_executable or packet_for(plan, plan["runs"][args.run]["arm"]) is not None:
                 from pathology_benchmark.packet import predict as predict_packet
 
                 need(not (args.chatgpt_devkit or args.chatgpt_registration or args.chatgpt_node),
-                     "The manual packet runner uses the signed-in Codex executable")
-                predict_packet(args.root, args.run, args.inputs, args.codex_executable)
+                     "The packet runner uses the signed-in Codex executable")
+                executable = args.codex_executable or shutil.which("codex")
+                need(executable, "Install Codex or supply --codex-executable")
+                predict_packet(args.root, args.run, args.inputs, Path(executable))
                 return 0
             if args.chatgpt_devkit:
                 return sign_in_and_predict(args)

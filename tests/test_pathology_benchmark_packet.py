@@ -21,6 +21,8 @@ class ManualPacketTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve()
         self.root = self.base / "run"
+        self.assets = self.base / "inputs"
+        self.assets.mkdir()
         self.codex = self.base / "fake-codex"
         self.codex.write_text("synthetic executable")
         self.codex.chmod(0o700)
@@ -30,7 +32,7 @@ class ManualPacketTests(unittest.TestCase):
         self.reference.write_text('{"private":true}')
         images = {}
         for name in ("overview", "detail"):
-            path = self.base / f"{name}.png"
+            path = self.assets / f"{name}.png"
             metadata = PngInfo()
             metadata.add_text("hidden", "private PNG metadata")
             Image.new("RGB", (10, 5), (5, 80, 100)).save(path, pnginfo=metadata)
@@ -49,7 +51,7 @@ class ManualPacketTests(unittest.TestCase):
             patch.object(packet.platform, "system", return_value="Darwin"),
             patch.object(packet.subprocess, "run", return_value=Mock(stdout="codex-cli 0.174.0\n")),
         ):
-            packet.predict(self.root, run, self.base, self.codex, execute)
+            packet.predict(self.root, run, self.assets, self.codex, execute)
 
     def test_only_frozen_images_are_staged_and_metadata_is_removed(self):
         seen = []
@@ -111,6 +113,163 @@ class ManualPacketTests(unittest.TestCase):
                   {"type": "turn.completed"}]
         with self.assertRaisesRegex(GateError, "tool or unexpected output item"):
             packet.parse_events(map(json.dumps, events))
+
+
+class FullCodexPacketTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / "study"
+        self.assets = self.base / "inputs"
+        self.assets.mkdir()
+        self.reference = self.base / "reference.json"
+        self.reference.write_text('{"private_target":true}')
+        self.codex = self.base / "fake-codex"
+        self.codex.write_text("synthetic CLI")
+        self.codex.chmod(0o700)
+        views = {}
+        for key in ("overview", "detail"):
+            image = self.assets / f"{key}.png"
+            Image.new("RGB", (10, 5), (5, 80, 100)).save(image)
+            identity = {"slide_sha256": "slide", "session_id": "capture-session", "source_mpp": [.5, .5]}
+            item = {**identity, "bounds_level0": [0, 0, 10, 5], "output_size": [10, 5]}
+            capture = {**item, "id": key, "objective": 20, "profile_id": "virtual-camera-v1",
+                       "effective_mpp": [.5, .5], "image_file": image.name, "image_sha256": filehash(image)}
+            memory = self.assets / f"{key}.json"
+            benchmark.write_new(memory, {**item, "output_mpp": [.5, .5], "input_file": image.name,
+                                         "input_sha256": filehash(image), "captures": [capture]})
+            views[key] = benchmark.ref(self.assets, memory)
+        self.plan = {"schema_version": 1, "query": "Review the frozen region mask.", "source_digest": "slide",
+                     "model": "test-model", "output_format": "Return regions.", "transport": "codex_packet",
+                     "views": views, "initial_views": ["overview"], "additional_view_budget": 1,
+                     "runs": {"agent-1": {"arm": "agent_only"}, "plain-1": {"arm": "plain"},
+                              "plain-2": {"arm": "plain"}, "full-1": {"arm": "full", "paired_plain": "plain-1"}},
+                     "codex_packet": {"codex_version": "codex-cli test", "codex_sha256": filehash(self.codex),
+                                      "reasoning_effort": "high", "protected_paths": [str(self.reference)]}}
+        benchmark.init(self.root, self.plan)
+
+    def seal_plain(self, run):
+        method = self.base / f"method-{run}"
+        method.mkdir()
+        benchmark.write_new(method / "method_plan.frozen.json", {"plan": {"benchmark_session": {
+            "design_sha256": benchmark.digest(self.plan), "run": run}, "query": self.plan["query"],
+            "source_digest": self.plan["source_digest"]}})
+        result = method / "result.json"
+        benchmark.write_new(result, {"worker-prediction": run})
+        with (patch.object(benchmark, "verify_result", return_value={"status": "INFERENCE_BOUND"}),
+              patch.object(benchmark, "require_task_intake", return_value={"region_proposal_required": False})):
+            benchmark.seal_plain(self.root, run, method, benchmark.ref(method, result), {}, None)
+        return method
+
+    def predict(self, run, execute, *, logged_in=True):
+        version = Mock(stdout="codex-cli test\n")
+        login = Mock(returncode=0 if logged_in else 1, stdout="Logged in using ChatGPT" if logged_in else "", stderr="")
+        with (patch.object(packet.platform, "system", return_value="Darwin"),
+              patch.object(packet.subprocess, "run", side_effect=[version, login])):
+            packet.predict(self.root, run, self.assets, self.codex, execute)
+
+    def test_full_requires_verified_pair_and_reads_only_its_prediction(self):
+        execute = Mock()
+        with self.assertRaisesRegex(GateError, "Cannot read evidence sealed.json"):
+            self.predict("full-1", execute)
+        execute.assert_not_called()
+        method = self.seal_plain("plain-1")
+        self.seal_plain("plain-2")
+
+        def execute(codex, sandbox, directory, plan, images, metadata, remaining, budget):
+            self.assertEqual(json.loads(plan["paired_plain_prediction"]), {"worker-prediction": "plain-1"})
+            self.assertNotIn("plain-2", json.dumps(plan))
+            self.assertEqual(metadata[0]["mpp"], [.5, .5])
+            self.assertIn(str(method), (directory / "isolation.sb").read_text())
+            self.assertIn(str(self.root), (directory / "isolation.sb").read_text())
+            self.assertEqual([image.stem for image in images], ["overview"] if budget else ["overview", "detail"])
+            return ("fresh-full-1", {"view": "detail"}) if budget else ("fresh-full-2", {"prediction": {"regions": []}})
+
+        self.predict("full-1", execute)
+        seal = benchmark.read_seal(self.root, "full-1")
+        baseline = benchmark.read_seal(self.root, "plain-1")
+        self.assertEqual(seal["paired_plain_sha256"], baseline["prediction"]["sha256"])
+        self.assertEqual(seal["paired_plain_seal_sha256"], filehash(self.root / "plain-1" / benchmark.SEAL))
+        self.assertEqual(seal["transport"], "codex_packet")
+        self.assertEqual(seal["views"], ["overview", "detail"])
+        agent = Mock(return_value=("fresh-agent", {"prediction": {"regions": []}}))
+        self.predict("agent-1", agent)
+        self.assertNotIn("paired_plain_prediction", agent.call_args.args[3])
+        benchmark.verify_study_snapshot(self.root, self.plan, benchmark.digest(self.plan), None)
+        seal["paired_plain_sha256"] = "different-prediction"
+        (self.root / "full-1" / benchmark.SEAL).write_text(json.dumps(seal))
+        with self.assertRaisesRegex(GateError, "does not bind its verified paired Plain"):
+            benchmark.verify_study_snapshot(self.root, self.plan, benchmark.digest(self.plan), None)
+
+    def test_signed_out_cli_stops_before_prediction_and_no_hosted_fallback(self):
+        self.seal_plain("plain-1")
+        self.seal_plain("plain-2")
+        execute = Mock()
+        with self.assertRaisesRegex(GateError, "local Codex CLI needs its existing ChatGPT sign-in"):
+            self.predict("full-1", execute, logged_in=False)
+        execute.assert_not_called()
+        self.assertFalse((self.root / "full-1").exists())
+        with self.assertRaisesRegex(GateError, "must use predict --codex-executable"):
+            benchmark.predict(self.root, "full-1", self.assets, Mock())
+
+    def test_cli_dispatches_full_to_installed_codex_without_oauth(self):
+        args = ["predict", "--root", str(self.root), "--run", "full-1", "--inputs", str(self.assets)]
+        with (patch.object(benchmark.shutil, "which", return_value=str(self.codex)),
+              patch.object(packet, "predict") as run, patch.object(benchmark, "sign_in_and_predict") as oauth):
+            self.assertEqual(benchmark.main(args), 0)
+            run.assert_called_once_with(self.root, "full-1", self.assets, self.codex)
+            oauth.assert_not_called()
+            self.assertEqual(benchmark.main([*args, "--chatgpt-devkit", str(self.base / "devkit")]), 1)
+            self.assertEqual(run.call_count, 1)
+            oauth.assert_not_called()
+
+    def test_open_packet_runs_require_protected_evaluation_destination(self):
+        with self.assertRaisesRegex(GateError, "evaluation destination protected"):
+            benchmark.release_reference(self.root, self.reference, self.base / "unprotected-evaluation")
+        self.assertFalse((self.base / "unprotected-evaluation").exists())
+
+    def test_modified_retained_view_is_rejected_before_model_call(self):
+        self.seal_plain("plain-1")
+        (self.assets / "overview.png").write_bytes(b"changed image")
+        execute = Mock()
+        with self.assertRaisesRegex(ValueError, "Captured pixels changed"):
+            self.predict("full-1", execute)
+        execute.assert_not_called()
+        self.assertEqual(benchmark.read_seal(self.root, "full-1")["status"], "failed")
+
+    def test_manual_full_packet_uses_the_same_verified_pair(self):
+        root = self.base / "manual-study"
+        config = {**self.plan["codex_packet"], "images": {"overview": benchmark.ref(self.assets, self.assets / "overview.png")},
+                  "initial_views": ["overview"], "additional_view_budget": 0}
+        self.plan = {key: value for key, value in self.plan.items() if key not in ("views", "initial_views", "additional_view_budget")}
+        self.plan["codex_packet"] = config
+        self.root = root
+        benchmark.init(self.root, self.plan)
+        self.seal_plain("plain-1")
+        execute = Mock(return_value=("manual-full", {"prediction": {"regions": []}}))
+        self.predict("full-1", execute)
+        self.assertEqual(json.loads(execute.call_args.args[3]["paired_plain_prediction"]), {"worker-prediction": "plain-1"})
+        self.assertEqual(benchmark.read_seal(self.root, "full-1")["views"], ["overview"])
+
+    def test_codex_invocation_contains_pair_as_data_and_disables_tools(self):
+        execution_plan = {"model": "model", "query": "Original task", "output_format": "JSON",
+                          "codex_packet": self.plan["codex_packet"],
+                          "paired_plain_prediction": '{"mask":"paired"}'}
+        events = [dict(type="thread.started", thread_id="fresh"), dict(type="turn.started"),
+                  dict(type="item.completed", item={"type": "agent_message", "text": '{"prediction":{}}'}),
+                  dict(type="turn.completed")]
+        result = Mock(returncode=0, stdout="\n".join(map(json.dumps, events)), stderr="")
+        with patch.object(packet.subprocess, "run", return_value=result) as run:
+            packet.run_codex(self.codex, "sandbox", self.base, execution_plan, [], [], [], 0)
+        command, = run.call_args.args
+        self.assertIn("--ephemeral", command)
+        self.assertIn("--ignore-user-config", command)
+        self.assertIn('mcp_servers={}', command)
+        self.assertIn('web_search="disabled"', command)
+        self.assertIn('{"mask":"paired"}', run.call_args.kwargs["input"])
+        self.assertNotIn('{"mask":"paired"}', " ".join(command))
+        self.assertIsNone(run.call_args.kwargs["timeout"])
 
 
 if __name__ == "__main__":
