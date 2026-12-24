@@ -1,4 +1,4 @@
-"""Verify the frozen score, review, and heatmap artifacts for region proposals."""
+"""Render and verify spatial decision overlays and region proposal evidence."""
 import math
 from pathlib import Path
 
@@ -7,6 +7,7 @@ from pathology_method_gate import filehash, need, number, read, receipt, require
 CUTOFF = 0.875
 PLAIN_RECORD = "region_proposal_plain.json"
 FULL_RECORD = "region_proposal_full.json"
+MASK_OVERLAY = "mask_overlay"
 
 
 def positive_pair(values):
@@ -28,7 +29,9 @@ def contains(outer, inner):
 
 def validate_plan(plan, full_required):
     raster = plan.get("region_proposal")
-    need(isinstance(raster, dict), "Freeze a region_proposal plan before running a proposal or heatmap")
+    need(isinstance(raster, dict), "Freeze a region_proposal plan before running a region proposal")
+    need("visualization" not in raster or raster["visualization"] == MASK_OVERLAY,
+         "Region proposal visualization must be mask_overlay")
     bounds, size = raster.get("bounds_level0"), raster.get("size")
     need(rectangle(bounds) and min(bounds[:2]) >= 0, "Region proposal needs level-0 raster bounds")
     need(positive_pair(size) and all(type(value) is int for value in size)
@@ -128,6 +131,15 @@ def render_heatmap(unmarked, scores, visible):
     return output
 
 
+def render_mask_overlay(unmarked, mask):
+    """Fill proposed pixels with 40% red over the aligned RGB source."""
+    import numpy as np
+
+    output = unmarked.copy()
+    output[mask] = np.rint(0.60 * unmarked[mask] + 0.40 * np.array([255, 0, 0])).astype(np.uint8)
+    return output
+
+
 def raster_array(bundle, key, shape, *, mask=False):
     import numpy as np
 
@@ -144,25 +156,38 @@ def check_scores(actual, expected, name):
     need(np.allclose(actual, expected, rtol=0, atol=1e-7), f"Incorrect {name} scores")
 
 
-def read_rgb(path, image_format, size=None):
+def read_rgb(path, image_format, size=None, *, opaque=False):
     import numpy as np
     from PIL import Image
 
     with Image.open(path) as image:
         need(image.format == image_format and (size is None or image.size == tuple(size)),
              f"Invalid format or raster size for {path.name}")
+        if opaque:
+            need(image.mode == "RGB" and "transparency" not in image.info and image.n_frames == 1,
+                 "Mask overlay must be a static, opaque RGB PNG")
         return np.asarray(image.convert("RGB"))
 
 
-def verify_images(root, record, unmarked, scores, visible, mask):
+def verify_images(root, record, unmarked, scores, visible, mask, output_key):
     import numpy as np
 
     size = mask.shape[::-1]
-    image = read_rgb(receipt(root, record.get("heatmap")), "PNG", size)
-    need(np.array_equal(image, render_heatmap(unmarked, scores, visible)),
-         "Heatmap pixels differ from the specified score colors or execution coverage")
     mask_image = read_rgb(receipt(root, record.get("mask")), "PNG", size)
     need(np.all(mask_image == (255 * mask)[..., None]), "Proposal PNG does not match its threshold mask")
+    overlay = output_key == "overlay"
+    if overlay:
+        need("heatmap" not in record, "Mask overlay records must omit heatmaps")
+    need(output_key in record, f"Region proposal record is missing its {output_key} reference")
+    path = receipt(root, record[output_key])
+    image = read_rgb(path, "PNG", size, opaque=overlay)
+    if overlay:
+        need(np.array_equal(image, render_mask_overlay(unmarked, mask)),
+             "Overlay pixels differ from the final mask composited over the aligned source")
+    else:
+        need(np.array_equal(image, render_heatmap(unmarked, scores, visible)),
+             "Heatmap pixels differ from the specified score colors or execution coverage")
+    return path
 
 
 def verify_review_capture(root, field, image_path, raster, slide_sha):
@@ -238,6 +263,7 @@ def verify(root, frozen, registry, arm):
     root = Path(root)
     full = arm == "full"
     raster = validate_plan(frozen["plan"], full)
+    output_key = "overlay" if raster.get("visualization") == MASK_OVERLAY else "heatmap"
     direct_scores = raster.get("score_method") == "model_score"
     size, mpp = raster["size"], raster["mpp"]
     shape = tuple(reversed(size))
@@ -270,11 +296,13 @@ def verify(root, frozen, registry, arm):
         check_scores(raster_array(layers, "scores", shape), scores,
                      "Model-Only" if direct_scores else "Model-Only contextual")
     unmarked = read_rgb(receipt(root, baseline.get("unmarked")), "JPEG", size)
-    verify_images(root, baseline, unmarked, scores, support, mask)
+    baseline_image = verify_images(root, baseline, unmarked, scores, support, mask, output_key)
     outcome = {"status": "PLAIN_REGION_PROPOSAL_VERIFIED", "plan_sha256": frozen["plan_sha256"],
                "plain_sha256": filehash(baseline_path), "plain_pixels": int(mask.sum()),
                "recovery_candidates": int(recovery.sum())}
     if not full:
+        if output_key == "overlay":
+            outcome["overlay"] = baseline["overlay"]
         return outcome
 
     full_path = root / FULL_RECORD
@@ -303,9 +331,12 @@ def verify(root, frozen, registry, arm):
         reviewed_scores = scores.copy()
         reviewed_scores[added] = blend[added]
         check_scores(raster_array(layers, "scores", shape), reviewed_scores, "Full Harness")
-    need(receipt(root, reviewed.get("heatmap")) != receipt(root, baseline.get("heatmap")),
-         "Full Harness requires a separate continuous heatmap file")
-    verify_images(root, reviewed, unmarked, reviewed_scores, support & ~excluded, (mask & ~excluded) | added)
+    reviewed_image = verify_images(root, reviewed, unmarked, reviewed_scores,
+                                   support & ~excluded, (mask & ~excluded) | added, output_key)
+    description = "mask overlay" if output_key == "overlay" else "continuous heatmap"
+    need(reviewed_image != baseline_image, f"Full Harness requires a separate {description} file")
+    if output_key == "overlay":
+        outcome["overlay"] = reviewed["overlay"]
     return {**outcome, "status": "FULL_REGION_PROPOSAL_VERIFIED", "full_sha256": filehash(full_path),
             "reviewed_pixels": int(covered.sum()), "detail_reviewed_pixels": int(detailed.sum()),
             "reviewed_fields": len(reviewed["fields"]), "excluded_pixels": int(excluded.sum()),

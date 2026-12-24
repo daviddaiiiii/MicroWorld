@@ -119,6 +119,35 @@ class ResultBoundaryTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(verify_run(run), 1)
 
+    def test_region_overlay_endpoint_selects_the_verified_workflow_output(self):
+        run = self.store.root / 'runs' / 'region_overlay'
+        run.mkdir(parents=True)
+        evidence(run, 'case_status.json', {'slide_id': self.sid})
+        evidence(run, 'pathology_manifest.json', {'artifacts': {'overlay': 'worker-overlay.png'}})
+        (run / 'worker-overlay.png').write_bytes(b'legacy worker overlay')
+        for arm, record in (('model-only', 'region_proposal_plain.json'),
+                            ('full-harness', 'region_proposal_full.json')):
+            path = run / f'{arm}-overlay.png'
+            path.write_bytes(arm.encode())
+            evidence(run, record, {'overlay': {'path': path.name, 'sha256': gate.filehash(path)}})
+
+        with patch('analysis_status.verified', return_value=True):
+            for workflow, filename in (('model_only', 'model-only-overlay.png'),
+                                       ('full_harness', 'full-harness-overlay.png')):
+                query = 'Return the mask overlay'
+                intake = evidence(run, 'request.json', {
+                    'schema_version': 1, 'query': query, 'source_digest': self.sid,
+                    'source_kind': 'virtual_slide', 'task_type': 'assessment', 'workflow': workflow,
+                })
+                plan = {'query': query, 'source_digest': self.sid, 'task_intake': intake,
+                        'region_proposal': {'visualization': 'mask_overlay'}}
+                evidence(run, 'method_plan.frozen.json', {'plan': plan})
+                self.assertEqual(result_file(self.store, self.sid, run.name, 'overlay'), run / filename)
+
+            del plan['region_proposal']['visualization']
+            evidence(run, 'method_plan.frozen.json', {'plan': plan})
+            self.assertEqual(result_file(self.store, self.sid, run.name, 'overlay'), run / 'worker-overlay.png')
+
     def test_verified_result_is_served_and_publishable_even_below_baseline(self):
         from pipeline import prepare, seal
 
@@ -135,6 +164,7 @@ class ResultBoundaryTests(unittest.TestCase):
         task = evidence(run, 'request.json', {
             'schema_version': 1, 'query': 'Test baseline', 'source_digest': self.sid,
             'source_kind': 'virtual_slide', 'task_type': 'assessment',
+            'required_labels': ['fixture score'],
         })
         plan = {
             'schema_version': 1, 'task_family': 'synthetic_fixture', 'method_id': 'fixture',

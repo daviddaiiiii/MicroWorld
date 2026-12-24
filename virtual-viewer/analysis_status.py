@@ -14,7 +14,8 @@ from slide_records import read_json
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from pathology_intake import verify_run
-from pathology_method_gate import improvement_summary
+from pathology_method_gate import improvement_summary, receipt, require_task_intake
+from pathology_region_proposal import FULL_RECORD, MASK_OVERLAY, PLAIN_RECORD
 from pathology_virtual import safe_file
 
 
@@ -110,6 +111,14 @@ def result_file(store,sid,rid,kind):
     status=read_json(run/'case_status.json',{})
     if status.get('slide_id')!=sid or not verified(run, fresh=True):
         raise ValueError('Result provenance could not be verified')
+    if kind == 'overlay':
+        plan = read_json(run/'method_plan.frozen.json', {}).get('plan', {})
+        raster = plan.get('region_proposal')
+        if isinstance(raster, dict) and raster.get('visualization') == MASK_OVERLAY:
+            routed = require_task_intake(plan, run)
+            if routed['region_proposal_required']:
+                record = FULL_RECORD if routed['region_proposal_full_review_required'] else PLAIN_RECORD
+                return receipt(run, read_json(run/record)['overlay'])
     manifest=read_json(run/'pathology_manifest.json')
     path=safe_file(run,manifest.get('artifacts',{}).get(kind))
     if path is None:raise FileNotFoundError('Result artifact missing')

@@ -629,6 +629,9 @@ def freeze(root, plan_path, registry):
  root=Path(root);root.mkdir(parents=True,exist_ok=True);plan=read(plan_path);rows=history(registry)
  route=root/METHOD_ROUTE
  if route.is_file():plan['method_route']={'path':METHOD_ROUTE,'sha256':filehash(route)}
+ if isinstance(plan,dict) and isinstance(plan.get('region_proposal'),dict):
+  from pathology_region_proposal import MASK_OVERLAY
+  plan['region_proposal'].setdefault('visualization',MASK_OVERLAY)
  relevant=validate_plan(plan,root,rows,for_execution=True,new_plan=True)
  frozen={'schema_version':1,'frozen_at':now(),'plan':plan,'plan_sha256':digest(plan),'failure_ids':[r['failure_id'] for r in relevant],'registry_head':rows[-1]['record_sha256'] if rows else None}
  write_new(root/'method_plan.frozen.json',frozen);return frozen

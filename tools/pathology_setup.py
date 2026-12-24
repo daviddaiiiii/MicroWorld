@@ -47,7 +47,7 @@ def task_intake(request):
             or len(set(required_labels)) != len(required_labels)):
         raise ValueError('required_labels must list distinct individual requested labels or outputs')
     region_proposal = request.get('region_proposal') is True or bool(re.search(
-        r'\b(?:region[-_ ]proposals?|heat[-_ ]?maps?)\b', query, re.IGNORECASE
+        r'\b(?:region[-_ ]proposals?|mask[-_ ]overlays?|heat[-_ ]?maps?)\b', query, re.IGNORECASE
     ))
     workflow = request.get('workflow')
     full_requested = workflow in ('full_harness', 'gated_harness') or bool(re.search(
@@ -63,7 +63,7 @@ def task_intake(request):
                    'geometry and validation. Present the checkpoint or adaptation choices and record the user '
                    'decision before fitting or acquiring model inputs.')
     if region_proposal:
-        next_action += ' Freeze the region-proposal plan and verify the Model-Only score raster, mask and heatmap.'
+        next_action += ' Freeze the region-proposal plan and verify the Model-Only score raster, mask, and mask overlay.'
     if full_review:
         next_action += ' Complete and verify Full Harness visual review before handing it off as complete.'
     return {'status':'MODEL_ROUTE_REQUIRED', 'pathology_workflow_required':True,

@@ -21,6 +21,7 @@ from test_pathology_method_gate import evidence, fixture, route_fixture
 class RegionProposalFixture(unittest.TestCase):
     survey_mpp = None
     score_method = None
+    legacy_heatmap = True
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -30,7 +31,8 @@ class RegionProposalFixture(unittest.TestCase):
         self.registry.touch()
         plan, _ = fixture(self.root, self.registry)
         (self.root / "method_plan.frozen.json").unlink()
-        query = "Return a WSI heatmap in Model-Only and Full Harness"
+        query = ("Return a WSI heatmap in Model-Only and Full Harness" if self.legacy_heatmap
+                 else "Return a WSI mask overlay in Model-Only and Full Harness")
         self.request = dict(schema_version=1, query=query, source_kind="virtual_slide",
                             source_digest=plan["source_digest"], task_type="assessment",
                             workflow="model_only", required_labels=["normal"])
@@ -47,6 +49,11 @@ class RegionProposalFixture(unittest.TestCase):
         route_fixture(self.root, self.plan)
         evidence(self.root, "plan.json", self.plan)
         self.frozen = gate.freeze(self.root, self.root / "plan.json", self.registry)
+        if self.legacy_heatmap:
+            # Simulate a bundle frozen before the visualization field existed.
+            del self.frozen["plan"]["region_proposal"]["visualization"]
+            self.frozen["plan_sha256"] = gate.digest(self.frozen["plan"])
+            evidence(self.root, "method_plan.frozen.json", self.frozen)
         self.build_artifacts()
 
     def ref(self, name):
@@ -106,9 +113,15 @@ class RegionProposalFixture(unittest.TestCase):
             input_file=view["path"], input_sha256=view["sha256"], captures=[capture]))
 
     def images(self, name, scores, visible, mask):
-        Image.fromarray(region.render_heatmap(self.base, scores, visible)).save(self.root / f"{name}-heatmap.png")
+        if self.legacy_heatmap:
+            kind = "heatmap"
+            rendering = region.render_heatmap(self.base, scores, visible)
+        else:
+            kind = "overlay"
+            rendering = region.render_mask_overlay(self.base, mask)
+        Image.fromarray(rendering).save(self.root / f"{name}-{kind}.png")
         Image.fromarray(mask.astype(np.uint8) * 255).save(self.root / f"{name}-mask.png")
-        return dict(heatmap=self.ref(f"{name}-heatmap.png"), mask=self.ref(f"{name}-mask.png"))
+        return {kind: self.ref(f"{name}-{kind}.png"), "mask": self.ref(f"{name}-mask.png")}
 
     def write_full(self, fields, excluded=None, added=None):
         if excluded is None:
@@ -142,9 +155,11 @@ class RegionProposalTests(RegionProposalFixture):
             ("Heatmap for slide MO-123", None, True),
             ("MO and FH heatmaps", None, True),
             ("Return a heatmap", "full_harness", True),
+            ("Return a mask overlay", "model_only", False),
         ):
             with self.subTest(query=query, workflow=workflow):
                 routed = task_intake({**self.request, "query": query, "workflow": workflow})
+                self.assertTrue(routed["region_proposal_required"])
                 self.assertEqual(routed["region_proposal_full_review_required"], needs_review)
         without_plan = {key: value for key, value in self.plan.items() if key != "region_proposal"}
         evidence(self.root, "no_region_plan.json", without_plan)
@@ -273,6 +288,7 @@ class WholeScopeReviewTests(RegionProposalFixture):
 class ModelScoreProposalTests(RegionProposalFixture):
     survey_mpp = [80, 80]
     score_method = "model_score"
+    legacy_heatmap = False
 
     def test_fixed_cutoff_preserves_scores_and_coverage(self):
         original = np.array([[.9, .8, .6, .2, np.nan, np.nan]])
@@ -293,12 +309,17 @@ class ModelScoreProposalTests(RegionProposalFixture):
         self.assertFalse(recovery.any())
 
     def test_model_score_model_only_and_full_verification(self):
+        self.assertEqual(self.frozen["plan"]["region_proposal"]["visualization"], "mask_overlay")
         code, result = self.cli("--arm", "model_only")
         self.assertEqual(code, 0, result)
+        self.assertEqual(result["overlay"], self.plain["overlay"])
         self.assertGreater(self.recovery.sum(), 0)
-        self.write_full([{**self.field, "decision": "trim_and_add"}], excluded=self.mask, added=self.recovery)
+        reviewed = self.write_full([{**self.field, "decision": "trim_and_add"}],
+                                   excluded=self.mask, added=self.recovery)
         code, result = self.cli()
         self.assertEqual(code, 0, result)
+        self.assertEqual(result["overlay"], reviewed["overlay"])
+        self.assertFalse(list(self.root.glob("*heatmap*.png")))
         self.assertEqual(result["added_pixels"], int(self.recovery.sum()))
         with np.load(self.root / "full.npz") as layers:
             np.testing.assert_array_equal(layers["scores"], self.scores)
@@ -306,6 +327,34 @@ class ModelScoreProposalTests(RegionProposalFixture):
         self.assertTrue(unsupported.any())
         self.write_full([{**self.field, "decision": "add"}], added=unsupported)
         self.assertIn("model-supported pixels", self.cli()[1]["reason"])
+
+    def test_overlay_marks_only_mask_pixels(self):
+        base = np.array([[[100, 120, 80], [100, 120, 80]]], dtype=np.uint8)
+        np.testing.assert_array_equal(region.render_mask_overlay(base, np.array([[True, False]])),
+                                      [[[162, 72, 48], [100, 120, 80]]])
+
+    def test_model_only_rejects_an_overlay_with_extra_color_or_no_overlay(self):
+        overlay = region.render_mask_overlay(self.base, self.mask)
+        overlay[~self.mask] = 0
+        Image.fromarray(overlay).save(self.root / "plain-overlay.png")
+        self.plain["overlay"] = self.ref("plain-overlay.png")
+        evidence(self.root, region.PLAIN_RECORD, self.plain)
+        self.assertIn("Overlay pixels differ", self.cli("--arm", "model_only")[1]["reason"])
+
+        del self.plain["overlay"]
+        evidence(self.root, region.PLAIN_RECORD, self.plain)
+        self.assertIn("missing its overlay reference", self.cli("--arm", "model_only")[1]["reason"])
+
+    def test_full_harness_rejects_the_baseline_overlay_after_editing_the_mask(self):
+        reviewed = self.write_full([{**self.field, "decision": "trim"}], excluded=self.mask)
+        reviewed["overlay"] = self.plain["overlay"]
+        evidence(self.root, region.FULL_RECORD, reviewed)
+        self.assertIn("Overlay pixels differ", self.cli()[1]["reason"])
+
+    def test_new_bundle_rejects_a_heatmap_reference(self):
+        self.plain["heatmap"] = self.plain["overlay"]
+        evidence(self.root, region.PLAIN_RECORD, self.plain)
+        self.assertIn("Mask overlay records must omit heatmaps", self.cli("--arm", "model_only")[1]["reason"])
 
     def test_missing_or_out_of_range_cutoffs_and_scores_rejected(self):
         for invalid in ({"cutoff": None}, {"cutoff": 1.2}, {"review_cutoff": .6}):
