@@ -2,7 +2,9 @@
 import math
 from pathlib import Path
 
-from pathology_method_gate import filehash, need, number, read, receipt, require_task_intake, text, verify_result
+from pathology_evidence import filehash, need, number, read, receipt, text
+from pathology_method_gate import verify_result
+from pathology_plan import require_task_intake
 
 CUTOFF = 0.875
 PLAIN_RECORD = "region_proposal_plain.json"
@@ -49,11 +51,11 @@ def validate_plan(plan, full_required):
         review_mpp = raster.get("review_mpp")
         need(positive_pair(review_mpp) and all(a < b for a, b in zip(review_mpp, raster["mpp"]))
              and text(raster.get("review_image_route")),
-             "Full Harness needs a finer review scale and a retained-image viewing route before inference")
+             "Review needs a finer review scale and a retained-image viewing route before inference")
         if "survey_mpp" in raster:
             survey_mpp = raster["survey_mpp"]
             need(positive_pair(survey_mpp) and all(a >= b for a, b in zip(survey_mpp, review_mpp)),
-                 "Full Harness survey sampling must be at least as coarse as detail review sampling")
+                 "Review survey sampling must be at least as coarse as detail review sampling")
     return raster
 
 
@@ -217,7 +219,7 @@ def review_coverage(root, record, raster, slide_sha=None):
     from PIL import Image
 
     fields = record.get("fields")
-    need(isinstance(fields, list), "Full Harness needs a reviewed-field record")
+    need(isinstance(fields, list), "Review needs a reviewed-field record")
     width, height = raster["size"]
     mpp, review_mpp = raster["mpp"], raster["review_mpp"]
     survey_mpp = raster.get("survey_mpp")
@@ -225,7 +227,7 @@ def review_coverage(root, record, raster, slide_sha=None):
     detailed = covered.copy() if survey_mpp is not None else covered
     trims, additions = covered.copy(), covered.copy()
     for field in fields:
-        need(isinstance(field, dict), "Invalid Full Harness review field")
+        need(isinstance(field, dict), "Invalid review field")
         core, context, sampling = field.get("core_px"), field.get("context_px"), field.get("mpp")
         need(rectangle(core) and contains([0, 0, width, height], core)
              and rectangle(context) and contains(context, core), "Invalid aligned review core or context")
@@ -271,7 +273,7 @@ def verify(root, frozen, registry, arm):
     baseline = read(baseline_path)
     need(isinstance(baseline, dict) and baseline.get("schema_version") == 1
          and baseline.get("plan_sha256") == frozen["plan_sha256"],
-         "Model-Only region proposal must bind the frozen method plan")
+         "worker region proposal must bind the frozen method plan")
     worker_ref = baseline.get("worker")
     verify_result(root, baseline.get("result"), worker_ref, registry)
     worker_path = receipt(root, worker_ref)
@@ -294,7 +296,7 @@ def verify(root, frozen, registry, arm):
         check_scores(raster_array(layers, "blend", shape), blend,
                      "model score blend" if direct_scores else "pre-smoothing blend")
         check_scores(raster_array(layers, "scores", shape), scores,
-                     "Model-Only" if direct_scores else "Model-Only contextual")
+                     "worker" if direct_scores else "worker contextual")
     unmarked = read_rgb(receipt(root, baseline.get("unmarked")), "JPEG", size)
     baseline_image = verify_images(root, baseline, unmarked, scores, support, mask, output_key)
     outcome = {"status": "PLAIN_REGION_PROPOSAL_VERIFIED", "plan_sha256": frozen["plan_sha256"],
@@ -309,18 +311,18 @@ def verify(root, frozen, registry, arm):
     reviewed = read(full_path)
     need(isinstance(reviewed, dict) and reviewed.get("schema_version") == 1
          and receipt(root, reviewed.get("baseline")) == baseline_path.resolve(),
-         "Full Harness must bind the exact frozen Model-Only region proposal")
+         "Reviewed result must bind the exact frozen worker region proposal")
     routed = require_task_intake(frozen["plan"], root)
     slide_sha = routed["source_digest"] if routed["source_kind"] == "virtual_slide" else None
     covered, detailed, trims, additions = review_coverage(root, reviewed, raster, slide_sha)
     if "survey_mpp" in raster:
         uncovered = covered.size - int(covered.sum())
-        need(uncovered == 0, f"Full Harness review incomplete: {uncovered} requested pixels unsurveyed")
+        need(uncovered == 0, f"Review incomplete: {uncovered} requested pixels unsurveyed")
         eligible_additions = recovery if direct_scores else support & ~mask & (blend >= CUTOFF)
     else:
         uncovered_baseline, uncovered_recovery = int((mask & ~covered).sum()), int((recovery & ~covered).sum())
         need(not (uncovered_baseline or uncovered_recovery),
-             f"Full Harness review incomplete: {uncovered_baseline} proposed and {uncovered_recovery} recovery pixels unreviewed")
+             f"Review incomplete: {uncovered_baseline} proposed and {uncovered_recovery} recovery pixels unreviewed")
         eligible_additions = recovery
     with np.load(receipt(root, reviewed.get("layers")), allow_pickle=False) as layers:
         excluded = raster_array(layers, "excluded", shape, mask=True)
@@ -330,11 +332,11 @@ def verify(root, frozen, registry, arm):
              "Additions need model-supported pixels and a reviewed add decision")
         reviewed_scores = scores.copy()
         reviewed_scores[added] = blend[added]
-        check_scores(raster_array(layers, "scores", shape), reviewed_scores, "Full Harness")
+        check_scores(raster_array(layers, "scores", shape), reviewed_scores, "Reviewed result")
     reviewed_image = verify_images(root, reviewed, unmarked, reviewed_scores,
                                    support & ~excluded, (mask & ~excluded) | added, output_key)
     description = "mask overlay" if output_key == "overlay" else "continuous heatmap"
-    need(reviewed_image != baseline_image, f"Full Harness requires a separate {description} file")
+    need(reviewed_image != baseline_image, f"Reviewed result requires a separate {description} file")
     if output_key == "overlay":
         outcome["overlay"] = reviewed["overlay"]
     return {**outcome, "status": "FULL_REGION_PROPOSAL_VERIFIED", "full_sha256": filehash(full_path),

@@ -12,7 +12,8 @@ from unittest.mock import patch
 import test_memory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tests'))
-from test_pathology_method_gate import fixture, evidence, route_fixture
+from test_pathology_method_gate import fixture, evidence, route_fixture, trial_fixture
+from skills import required_documents
 import pathology_method_gate as gate
 from pathology_method_gate import verify_result
 from analysis_status import result_file
@@ -69,7 +70,7 @@ class ResultBoundaryTests(unittest.TestCase):
         self.memory.export(self.sid, [0,0,100,100], [.5,.5], run / 'memory')
         out = run / 'out'; out.mkdir()
         result = evidence(run, 'out/result.json', {'score':0.6})
-        worker = dict(completed=True, isolation='landlock+seccomp', network_access=False,
+        worker = dict(**trial_fixture(),
             source_digest=self.sid, method_gate={'plan_sha256':frozen['plan_sha256']},
             adapter_sha256=plan['inference_adapter']['sha256'],
             inference_model_sha256=plan['inference_model']['sha256'],
@@ -83,6 +84,18 @@ class ResultBoundaryTests(unittest.TestCase):
         ref = evidence(run, 'out/memory_worker.json', worker)
         (run/'method_evaluation.json').unlink()
         self.assertEqual(verify_result(run,result,ref,registry)['status'],'INFERENCE_BOUND')
+
+    def test_new_trials_reject_old_or_incomplete_isolation_evidence(self):
+        run, registry, result, worker = self.bound_fixture()
+        for changes in (
+            {'isolation': 'landlock+seccomp'}, {'uid': 0}, {'gid': 0},
+            {'trial_id': 'reused'}, {'worker_image': 'latest'},
+            {'read_only_inputs': False}, {'network_access': True},
+        ):
+            with self.subTest(changes=changes):
+                ref = evidence(run, 'out/memory_worker.json', {**worker, **changes})
+                with self.assertRaises(gate.GateError):
+                    verify_result(run, result, ref, registry)
 
     def test_modified_score_or_inference_binding_is_rejected(self):
         run, registry, result, worker = self.bound_fixture()
@@ -157,7 +170,7 @@ class ResultBoundaryTests(unittest.TestCase):
         run = self.store.root / 'runs' / 'baseline'
         with patch('pipeline.mcp_server.call', return_value=[{'text': json.dumps(prompt)}]):
             with contextlib.redirect_stdout(io.StringIO()):
-                prepare(self.store.root, run, 'tissue', organ='fixture', stain='fixture')
+                prepare(self.store.root, run, 'structure', organ='fixture', stain='fixture')
         source = gate.read(run / 'source_record.json')
         weights = evidence(run, 'weights.pt', 'synthetic weights')
         adapter = evidence(run, 'adapter.py', 'synthetic adapter')
@@ -203,7 +216,7 @@ class ResultBoundaryTests(unittest.TestCase):
 
         out = run / 'output'
         out.mkdir()
-        inference = {'completed': True, 'model': 'fixture', 'checkpoint': weights['path'],
+        inference = {'completed': True, 'model': 'GPFM', 'checkpoint': weights['path'],
                      'checkpoint_sha256': weights['sha256'], 'training_domain': 'fixture',
                      'actual_output_labels': ['fixture score']}
         result = evidence(run, 'output/result.json', {
@@ -215,7 +228,7 @@ class ResultBoundaryTests(unittest.TestCase):
         })
         shutil.copyfile(run / 'native_roi.png', out / 'overlay.png')
         worker = {
-            'completed': True, 'isolation': 'landlock+seccomp', 'network_access': False,
+            **trial_fixture(),
             'source_digest': self.sid, 'method_gate': {'plan_sha256': frozen['plan_sha256']},
             'adapter_sha256': adapter['sha256'], 'inference_model_sha256': weights['sha256'],
             'input_receipt': {'path': 'memory/receipt.json', 'sha256': source['memory_receipt_sha256']},
@@ -226,7 +239,7 @@ class ResultBoundaryTests(unittest.TestCase):
         manifest = gate.read(run / 'pathology_manifest.json')
         manifest.update(method_plan_sha256=frozen['plan_sha256'], inference=inference, runtime={'verified': True})
         manifest['routing'].update(
-            documents_read=['pathology/main.md', 'pathology/task.md'], decision='available_model',
+            documents_read=sorted(required_documents(['structure'], virtual=True)), decision='available_model',
             requested_endpoints=['Fixture endpoint'], target_labels=['target'],
             actual_output_labels=['fixture score'], training_domain='fixture',
         )

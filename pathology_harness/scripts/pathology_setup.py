@@ -15,6 +15,7 @@ import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from typing import Any
 
 
@@ -24,7 +25,7 @@ GPU_STATES = {"unknown", "ready", "queued", "busy"}
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
-def task_intake(request):
+def task_intake(request, *, legacy=False):
     """No task name grants permission for agent-authored pathology regions.
 
     This routes declared intent, not natural-language truth. Managed execution
@@ -40,6 +41,14 @@ def task_intake(request):
     if request.get('task_type') not in ('assessment', 'region_selection', 'diagnostic_navigation',
                                        'navigation', 'retrieval', 'acquisition_check'):
         raise ValueError('Unknown pathology task_type')
+    if not legacy:
+        from skills import select
+        for field in ("task_scale", "task_scales"):
+            if field in request:
+                scales = [request[field]] if field == "task_scale" else request[field]
+                if not isinstance(scales, list) or not scales:
+                    raise ValueError("Declare the requested output levels")
+                select("", scales)
     query = request['query']
     required_labels = request.get('required_labels')
     if required_labels is not None and (not isinstance(required_labels, list) or not required_labels
@@ -49,23 +58,26 @@ def task_intake(request):
     region_proposal = request.get('region_proposal') is True or bool(re.search(
         r'\b(?:region[-_ ]proposals?|mask[-_ ]overlays?|heat[-_ ]?maps?)\b', query, re.IGNORECASE
     ))
-    workflow = request.get('workflow')
-    full_requested = workflow in ('full_harness', 'gated_harness') or bool(re.search(
-        r'(?i:\bfull[-_ ]harness\b)|(?<![\w-])FH(?![\w-])', query
-    ))
-    model_only = workflow in ('model_only', 'plain_harness') or bool(re.search(
-        r'(?i:\b(?:model[-_ ]only|plain[-_ ]harness)\b)|(?<![\w-])MO(?![\w-])', query
-    ))
-    full_review = region_proposal and (full_requested or not model_only)
+    full_review = region_proposal
+    if legacy:
+        # Read the historical scope only when auditing a previously frozen plan.
+        workflow = request.get('workflow')
+        full_requested = workflow in ('full_harness', 'gated_harness') or bool(re.search(
+            r'(?i:\bfull[-_ ]harness\b)|(?<![\w-])FH(?![\w-])', query
+        ))
+        model_only = workflow in ('model_only', 'plain_harness') or bool(re.search(
+            r'(?i:\b(?:model[-_ ]only|plain[-_ ]harness)\b)|(?<![\w-])MO(?![\w-])', query
+        ))
+        full_review = region_proposal and (full_requested or not model_only)
     next_action = ('Declare every requested label in required_labels and record an independently supported model '
                    'and proposed method. Present the complete label inventory and obtain user approval before '
                    'checkpoint discovery. Review every label against the checkpoint, including target tissue, '
                    'geometry and validation. Present the checkpoint or adaptation choices and record the user '
                    'decision before fitting or acquiring model inputs.')
     if region_proposal:
-        next_action += ' Freeze the region-proposal plan and verify the Model-Only score raster, mask, and mask overlay.'
+        next_action += ' Freeze the region-proposal plan and verify the worker score raster, mask, and mask overlay.'
     if full_review:
-        next_action += ' Complete and verify Full Harness visual review before handing it off as complete.'
+        next_action += ' Complete and verify visual review before handing it off as complete.'
     return {'status':'MODEL_ROUTE_REQUIRED', 'pathology_workflow_required':True,
             'task_type':request['task_type'], 'source_kind':request['source_kind'],
             'source_digest':request['source_digest'], 'query':request['query'],
@@ -94,12 +106,12 @@ def source_intake(source=None, organ=None, stain=None, objective=None):
             'specimen_metadata':metadata, 'missing_metadata':missing,
             'metadata_only':True, 'task_intake_required':True,
             'pathology_result_allowed':False, 'agent_visual_region_selection_allowed':False,
-            'workflow':'pathology/virtual_scanning.md' if virtual else 'AGENTS.md#physical-microscope-acquisition',
+            'workflow':'pathology_harness/virtual_scanning.md' if virtual else 'pathology_harness/harness.py#physical-microscope-acquisition',
             'prompt_service':'virtual_viewer' if virtual else 'microscope',
             'human_acquisition_qc_required':not virtual,
             'objective_prompt_required':not virtual, 'agent_virtual_navigation':virtual,
             'agent_memory_required':virtual,
-            'virtual_acquisition_policy':('Route first; for tissue/structure tasks compare the selected ROI with the chosen model reference and keep, expand, or scout to a subset as justified; capture ROI for cells/nuclei and use whole-slide coverage only for explicit WSI scope. No scan for non-image or blocked tasks. Models may read verified captures only.' if virtual else None),
+            'virtual_acquisition_policy':('Route first; for structure tasks compare the selected ROI with the chosen model reference and keep, expand, or scout to a subset as justified; capture ROI for cells/nuclei and use whole-slide coverage only for explicit WSI scope. No scan for non-image or blocked tasks. Models may read verified captures only.' if virtual else None),
             'agent_physical_control':False,
             'scale_source':'source MPP metadata' if virtual else 'existing physical acquisition workflow'}
 

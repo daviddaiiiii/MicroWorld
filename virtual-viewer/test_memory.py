@@ -13,7 +13,7 @@ from app import create_app
 from memory import AgentMemory, uncovered
 from store import write_json,read_json
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'pathology_harness'/'scripts'))
 from pathology_memory import verify_receipt,verify_bundle,verify_memory
 
 
@@ -104,6 +104,10 @@ class MemoryTests(unittest.TestCase):
         with self.assertRaises(PermissionError):self.memory.compose(self.sid,[100,100,40,40],[.25,.25])
         result=self.client.post(f'/api/agent/slides/{self.sid}/selection',json={'bounds':[100,100,40,40]},headers=self.headers)
         self.assertEqual(result.status_code,200,result.json)
+
+    def test_rejects_retired_tissue_task(self):
+        with self.assertRaisesRegex(ValueError, 'Unknown task scale'):
+            self.memory.plan(self.sid, 'tissue', reason='Synthetic test')
 
     def test_scan_full_coverage_and_resume(self):
         self.store.freeze(self.sid,[20,20,50,50]);before=self.store.latest()
@@ -221,15 +225,16 @@ class MemoryTests(unittest.TestCase):
 
     def test_gate_requires_bound_worker_and_resolution(self):
         from store import digest
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+        from test_pathology_method_gate import trial_fixture
         cap=self.memory.capture(self.sid);folder=self.root/'memory'
         receipt=self.memory.export(self.sid,cap['bounds_level0'],[.5,.5],folder)
         source={'memory_receipt_sha256':digest(folder/'receipt.json'),'slide_sha256':self.sid,
                 'memory_session_id':receipt['session_id'],'bounds_level0':cap['bounds_level0'],
                 'native_roi_sha256':receipt['input_sha256']}
-        manifest={'artifacts':{'memory_receipt':'memory/receipt.json','memory_worker':'worker.json'}}
+        manifest={'harness_revision':2,'artifacts':{'memory_receipt':'memory/receipt.json','memory_worker':'worker.json'}}
         execution={'memory_receipt_sha256':source['memory_receipt_sha256'],'preprocessing':{'model_input_mpp':[.5,.5]}}
-        write_json(self.root/'worker.json',{'isolation':'landlock+seccomp','completed':True,
-                   'memory_receipt_sha256':source['memory_receipt_sha256'],'network_access':False})
+        write_json(self.root/'worker.json',{**trial_fixture(), 'memory_receipt_sha256':source['memory_receipt_sha256']})
         self.assertEqual(verify_memory(self.root,manifest,source,execution),[])
         execution['preprocessing']['model_input_mpp']=[.25,.25]
         self.assertIn('finer pixels',str(verify_memory(self.root,manifest,source,execution)))

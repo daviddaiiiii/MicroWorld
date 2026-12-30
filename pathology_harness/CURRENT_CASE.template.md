@@ -20,7 +20,7 @@
 
 ## Model route
 
-- **Read:** `pathology/main.md`, `pathology/task.md`
+- **Read:** `pathology_harness/harness.py`, `pathology_harness/model_catalog.md`, and each routed `skills/*/SKILL.md`
 - **Requested labels:**
 - **Candidate model/head and checkpoint:**
 - **Training/validation domain:**

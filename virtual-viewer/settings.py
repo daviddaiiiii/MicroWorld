@@ -1,6 +1,7 @@
 """Private deployment settings shared by HTTP, MCP and execution adapters."""
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -8,6 +9,14 @@ SETTINGS_PATH = Path(os.environ.get('MICROWORLD_VIRTUAL_CONFIG', Path(__file__).
 SETTINGS = json.loads(SETTINGS_PATH.read_text()) if SETTINGS_PATH.exists() else {}
 SERVER_MODE = SETTINGS.get('execution_mode') == 'server'
 DEFAULT_LOCAL_VIEWER_PORT = 18767
+TASK_SCALES = ("nuclear", "cell", "structure", "wsi")
+
+
+def server_alias():
+    alias = SETTINGS.get('ssh_alias', 'microscope-gpu')
+    if not isinstance(alias, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', alias):
+        raise ValueError('Ask the user which registered server to use')
+    return alias
 
 
 def local_viewer_port():

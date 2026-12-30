@@ -12,12 +12,12 @@ from PIL import Image
 from store import Store, digest, now, read_json, write_json
 from memory import AgentMemory
 from remote import Remote
-from settings import SERVER_MODE, SETTINGS
+from settings import TASK_SCALES, SERVER_MODE, SETTINGS
 import mcp_server
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / 'tools'))
-from pathology_intake import init_run, verify_run
+sys.path.insert(0, str(REPO / 'pathology_harness'))
+from pathology_intake import init_run, verify_run, routing_errors
 from pathology_setup import init_preflight, validate_preflight, validate_virtual_metadata
 from pathology_virtual import validate_route, validate_source, safe_file
 
@@ -54,6 +54,8 @@ def update_case(run, manifest, state, next_action):
 
 def prepare(data_dir, run, task, prompt_id=None, contexts=(), organ=None, stain=None,
             mpp=None, mpp_provenance=None, input_mpp=None):
+    if task not in TASK_SCALES:
+        raise ValueError('Unknown task scale')
     store = Store(data_dir)
     memory = AgentMemory(store)
     # Latest must come from the running viewer, not a stale file shortcut.
@@ -118,7 +120,7 @@ def prepare(data_dir, run, task, prompt_id=None, contexts=(), organ=None, stain=
     write_json(run/'source_record.json',source)
     manifest=read_json(run/'pathology_manifest.json')
     manifest['schema_version']=6
-    manifest['routing'].update(task_scale=task,analysis_scope='roi',decision='blocked',compatible=False,
+    manifest['routing'].update(task_scale=task,analysis_scope='wsi' if task == 'wsi' else 'roi',decision='blocked',compatible=False,
         target_labels=[],actual_output_labels=[],training_domain='',validation_domain='',
         compatibility_rationale='Compatible task head and exact labels have not yet been established.',
         limitations='This development reference is not independent held-out validation.')
@@ -284,9 +286,9 @@ print(json.dumps({'run_id':RUN_ID,'verified_artifacts':verified,'input_digest_ve
 
 def set_route(run, route):
     manifest=read_json(run/'pathology_manifest.json')
-    required={'pathology/main.md','pathology/task.md'}
-    if not required <= set(route.get('documents_read',[])):
-        raise ValueError('Record routing document review first')
+    review_errors = routing_errors(route, virtual=True)
+    if review_errors:
+        raise ValueError('; '.join(review_errors))
     errors=validate_route(route)+validate_virtual_metadata(manifest.get('specimen_metadata'))
     if route.get('decision')!='blocked' and errors:
         raise ValueError('; '.join(errors))
@@ -327,7 +329,7 @@ def main():
     parser.add_argument('--run-dir',required=True,type=Path)
     sub=parser.add_subparsers(dest='command',required=True)
     prep=sub.add_parser('prepare');prep.add_argument('--data-dir',required=True,type=Path)
-    prep.add_argument('--prompt-id');prep.add_argument('--task',choices=['nuclear','cell','structure','tissue'],required=True)
+    prep.add_argument('--prompt-id');prep.add_argument('--task',choices=list(TASK_SCALES),required=True)
     prep.add_argument('--context-id',action='append',default=[]);prep.add_argument('--organ');prep.add_argument('--stain')
     prep.add_argument('--mpp', type=float, nargs=2, metavar=('X', 'Y'))
     prep.add_argument('--mpp-provenance')

@@ -11,8 +11,8 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-GATE = REPO_ROOT / "tools" / "pathology_intake.py"
-PREFLIGHT = REPO_ROOT / "tools" / "pathology_setup.py"
+GATE = REPO_ROOT / "pathology_harness" / "scripts" / "pathology_intake.py"
+PREFLIGHT = REPO_ROOT / "pathology_harness" / "scripts" / "pathology_setup.py"
 
 
 class PathologyGateTests(unittest.TestCase):
@@ -61,9 +61,11 @@ class PathologyGateTests(unittest.TestCase):
             self.assertEqual(self.run_gate("init", "--run-dir", str(run_dir)).returncode, 0)
             manifest_path = run_dir / "pathology_manifest.json"
             manifest = json.loads(manifest_path.read_text())
+            manifest["routing"]["task_scale"] = "structure"
             manifest["routing"]["documents_read"] = [
-                "pathology/main.md",
-                "pathology/task.md",
+                "pathology_harness/harness.py",
+                "pathology_harness/model_catalog.md",
+                "pathology_harness/skills/structure/SKILL.md",
             ]
             manifest["quality_checks"] = {
                 "focus_passed": True,

@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import zlib
@@ -12,14 +13,21 @@ from remote import Remote
 ROOT = Path(__file__).resolve().parents[1]
 UTILITIES = {
     'virtual-viewer/pipeline.py', 'virtual-viewer/memory_export.py',
-    'virtual-viewer/memory_worker.py', 'tools/pathology_intake.py',
-    'tools/pathology_setup.py', 'tools/pathology_method_gate.py',
+    'virtual-viewer/memory_worker.py', 'pathology_harness/scripts/pathology_intake.py',
+    'pathology_harness/scripts/pathology_setup.py', 'pathology_harness/scripts/pathology_method_gate.py',
+    'pathology_harness/harness.py', 'pathology_harness/build_catalog.py',
+    'pathology_harness/benchmark_sessions.py',
 }
 
 
 def release_files():
-    names = {'pathology/CURRENT_CASE.template.md', *UTILITIES}
-    names.update(str(path.relative_to(ROOT)) for path in (ROOT / 'tools').glob('pathology_*.py'))
+    names = set(UTILITIES)
+    harness = ROOT / 'pathology_harness'
+    for pattern in ('scripts/pathology_*.py', 'skills.py', 'skills/*/SKILL.md', 'data_catalog/*.json',
+                    'data_catalog/README.md', 'CURRENT_CASE.template.md', 'model_catalog.md',
+                    'virtual_scanning.md', 'microworld.md'):
+        names.update(str(path.relative_to(ROOT)) for path in harness.glob(pattern)
+                     if path.is_file() and not path.is_symlink() and '.local.' not in path.name)
     names.update('virtual-viewer/' + name for name in (
         'collect.py', 'remote.py', 'store.py', 'memory.py', 'settings.py', 'mcp_server.py',
         'slide_records.py', 'analysis_status.py', 'analysis_server.py'))
@@ -95,11 +103,36 @@ metadata=json.loads(result.stdout.splitlines()[-1])
 if not metadata['cuda']:raise RuntimeError('Candidate runtime cannot access allocated CUDA')
 folder=Path('runtime/microworld-pathology');folder.mkdir(parents=True,exist_ok=True)
 with tempfile.NamedTemporaryFile(mode='w',dir=folder,delete=False) as draft:
-    json.dump({'analysis_python':str(python),'verified':metadata},draft)
+    config=folder/'runtime.local.json'
+    settings=json.loads(config.read_text()) if config.is_file() else {}
+    json.dump({**settings,'analysis_python':str(python),'verified':metadata},draft)
 Path(draft.name).replace(folder/'runtime.local.json')
 print(json.dumps({'configured':True,'runtime':metadata}))
 """.replace('PYTHON',repr(python)).replace('GPU',repr(remote.gpus[0]))
     return json.loads(remote.execute(code))
+
+
+def select_worker_image(remote, image):
+    """Verify an installed image without touching model inputs or pulling from a registry."""
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+        raise ValueError("Supply a local worker image ID (sha256:...)")
+    code = """import json, subprocess, tempfile
+from pathlib import Path
+image=IMAGE
+result=subprocess.run(['docker','run','--rm','--pull=never','--network=none','--read-only',
+                       '--user','65534:65534','--cap-drop=ALL','--security-opt=no-new-privileges',
+                       '--entrypoint','python3',image,'-I','-B','-c','import sys;print(sys.version.split()[0])'],
+                      capture_output=True,text=True,timeout=60)
+if result.returncode:raise RuntimeError('Worker image failed the isolated Python probe')
+folder=Path('runtime/microworld-pathology');folder.mkdir(parents=True,exist_ok=True)
+config=folder/'runtime.local.json'
+settings=json.loads(config.read_text()) if config.is_file() else {}
+with tempfile.NamedTemporaryFile(mode='w',dir=folder,delete=False) as draft:
+    json.dump({**settings,'worker_image':image},draft)
+Path(draft.name).replace(config)
+print(json.dumps({'configured':True,'worker_image':image,'python':result.stdout.strip()}))
+""".replace("IMAGE", repr(image))
+    return json.loads(remote.execute(code, timeout=90))
 
 
 def start_results(remote):
@@ -138,9 +171,12 @@ else:raise RuntimeError('MicroWorld results service did not become ready')
 def command(remote, script, args, analysis=False, runtime=None):
     if script not in UTILITIES:
         raise ValueError('Select a tracked pathology workflow utility')
-    if (script == 'virtual-viewer/memory_worker.py') != analysis:
+    benchmark = script == 'pathology_harness/benchmark_sessions.py'
+    if benchmark and (not args or args[0] != 'worker'):
+        raise ValueError('Only the isolated benchmark worker runs through the server helper')
+    if (script == 'virtual-viewer/memory_worker.py' or benchmark) != analysis:
         raise ValueError('Use --analysis-runtime for the isolated memory worker')
-    if runtime and (not (analysis or script.startswith('tools/')) or not Path(runtime).is_absolute()):
+    if runtime and (not (analysis or script.startswith('pathology_harness/')) or not Path(runtime).is_absolute()):
         raise ValueError('The optional analysis runtime must be a verified absolute Python executable on the server')
     root = Path(remote.workspace)
     revision, _, _ = release_files()
@@ -149,7 +185,7 @@ def command(remote, script, args, analysis=False, runtime=None):
            'PYTHONDONTWRITEBYTECODE=1']
     if analysis:
         env.append('CUDA_VISIBLE_DEVICES=' + remote.gpus[0])
-    python = (runtime or remote.python) if analysis or script.startswith('tools/') else str(root / '.venvs/virtual-viewer/bin/python')
+    python = (runtime or remote.python) if analysis or script.startswith('pathology_harness/') else str(root / '.venvs/virtual-viewer/bin/python')
     argv = [*env, python, str(release / script), *args]
     return 'cd ' + shlex.quote(str(root)) + ' && ' + shlex.join(argv)
 
@@ -175,8 +211,17 @@ viewer=subprocess.run([str(python),'-c','import PIL, openslide, flask'],capture_
 verified=release.is_dir() and all((release/name).is_file() and hashlib.sha256((release/name).read_bytes()).hexdigest()==digest for name,digest in expected.items())
 private=root/'runtime/microworld-pathology/runtime.local.json'
 selected=None
-if private.is_file():
-    selected_python=json.loads(private.read_text())['analysis_python']
+settings=json.loads(private.read_text()) if private.is_file() else {}
+image=settings.get('worker_image')
+trial={'image':image,'available':False}
+if image:
+    try:
+        probe=subprocess.run(['docker','image','inspect','--format','{{.Id}}',image],capture_output=True,text=True,timeout=20)
+        trial['available']=probe.returncode==0 and probe.stdout.strip()==image
+    except (OSError,subprocess.TimeoutExpired):
+        pass
+if settings.get('analysis_python'):
+    selected_python=settings['analysis_python']
     probe='import json,sys,torch,numpy,scipy,PIL;print(json.dumps(dict(python=sys.version.split()[0],torch=torch.__version__,cuda_available=torch.cuda.is_available())))'
     result=subprocess.run([selected_python,'-c',probe],capture_output=True,text=True,timeout=60)
     selected=json.loads(result.stdout.splitlines()[-1]) if result.returncode==0 else {'cuda_available':False,'imports_passed':False}
@@ -188,7 +233,7 @@ try:
     results_ready=health.get('application')=='microworld_pathology_results' and health.get('release')==Path(RELEASE).name
 except Exception:
     pass
-print(json.dumps({'registered_analysis_runtime':runtime,'selected_microworld_runtime':selected,'viewer_imports_passed':viewer,'workflow_verified':verified,'results_ready':results_ready}))
+print(json.dumps({'registered_analysis_runtime':runtime,'selected_microworld_runtime':selected,'worker_image':trial,'viewer_imports_passed':viewer,'workflow_verified':verified,'results_ready':results_ready}))
 '''.replace('RELEASE', repr(str(release_path(revision)))).replace('HASHES', repr(hashes))
     runtime = json.loads(remote.execute(code, timeout=120))
     allocated = [row for row in record['gpu_rows'] if row.split(',')[0].strip() in remote.gpus]
@@ -204,6 +249,8 @@ def main():
     subs.add_parser('start-results', help='Start the private MicroWorld result verification service')
     configure = subs.add_parser('select-runtime', help='Verify and register an existing runtime for MicroWorld only')
     configure.add_argument('python')
+    image = subs.add_parser('select-worker-image', help='Register a verified local image for isolated trials')
+    image.add_argument('image', help='Content-addressed image ID (sha256:...)')
     run = subs.add_parser('run')
     run.add_argument('--analysis-runtime', action='store_true')
     run.add_argument('--python', help='Use an explicitly verified, task-compatible existing server Python for the worker')
@@ -217,12 +264,14 @@ def main():
         print(json.dumps(install(remote), indent=2))
     elif args.action == 'select-runtime':
         print(json.dumps(select_runtime(remote, args.python), indent=2))
+    elif args.action == 'select-worker-image':
+        print(json.dumps(select_worker_image(remote, args.image), indent=2))
     elif args.action == 'start-results':
         print(json.dumps(start_results(remote), indent=2))
     else:
         # An interrupted connection must never silently retry model execution.
         runtime = args.python
-        if args.analysis_runtime or args.script.startswith('tools/'):
+        if args.analysis_runtime or args.script.startswith('pathology_harness/'):
             runtime = runtime or selected_runtime(remote)
         status = subprocess.call(remote.ssh + [command(remote, args.script, args.args, args.analysis_runtime, runtime)])
         raise SystemExit(status)

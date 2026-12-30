@@ -16,6 +16,8 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 TOOLS_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TOOLS_DIR / "scripts"))
+sys.path.insert(0, str(TOOLS_DIR.parent))
 if not __package__:
     sys.path.insert(0, str(TOOLS_DIR))
 

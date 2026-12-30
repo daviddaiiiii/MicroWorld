@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PREFLIGHT = REPO_ROOT / "tools" / "pathology_setup.py"
+PREFLIGHT = REPO_ROOT / "pathology_harness" / "scripts" / "pathology_setup.py"
 
 
 class PathologyRecoveryTests(unittest.TestCase):

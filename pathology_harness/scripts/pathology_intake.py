@@ -12,14 +12,21 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from typing import Any
+
+if __name__ == "__main__" and Path(__file__).is_symlink():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pathology_method_gate import verify_manifest_result, verify_method
 from pathology_setup import PREFLIGHT_NAME, source_intake, task_intake, validate_preflight
 from pathology_virtual import verify_virtual
 
 
-REQUIRED_DOCUMENTS = {"pathology/main.md", "pathology/task.md"}
+from skills import SCALES, required_documents
+from pathology_worker_receipt import CURRENT_REVISION
+
+LEGACY_DOCUMENTS = {"pathology/main.md", "pathology/task.md"}
 REQUIRED_ARTIFACTS = (
     "source_asset",
     "scale_matched_input",
@@ -35,6 +42,7 @@ def new_manifest(run_dir: Path) -> dict[str, Any]:
     """Return the versioned manifest skeleton used by ``init``."""
     return {
         "schema_version": 2,
+        "harness_revision": CURRENT_REVISION,
         "run_id": run_dir.name,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "routing": {
@@ -98,7 +106,7 @@ def init_run(run_dir: Path) -> int:
         return 2
 
     run_dir.mkdir(parents=True, exist_ok=True)
-    template_path = Path(__file__).resolve().parents[1] / "pathology" / "CURRENT_CASE.template.md"
+    template_path = Path(__file__).resolve().parent.parent / "CURRENT_CASE.template.md"
     if not template_path.is_file():
         print(f"Missing case template: {template_path}", file=sys.stderr)
         return 2
@@ -218,6 +226,35 @@ def verify_preflight(run_dir: Path, artifacts: dict[str, Any], errors: list[str]
         errors.append("preflight." + error)
 
 
+def routing_errors(route, *, virtual=False, legacy=False):
+    documents = route.get("documents_read")
+    if not isinstance(documents, list) or not all(isinstance(item, str) for item in documents):
+        return ["routing.documents_read must be a list of document paths"]
+    if legacy and LEGACY_DOCUMENTS <= set(documents):
+        return []
+    if legacy:
+        # Translate only archived routing evidence, never a new request.
+        aliases = {"tissue": "structure", "slide": "wsi"}
+        old = route.get("task_scale")
+        if isinstance(old, str) and old in aliases:
+            route = {**route, "task_scale": aliases[old]}
+        if isinstance(route.get("task_scales"), list):
+            route = dict(route)
+            route["task_scales"] = [aliases.get(item, item) if isinstance(item, str) else item
+                                    for item in route["task_scales"]]
+    scale = route.get("task_scale")
+    scales = route.get("task_scales", [scale])
+    if not isinstance(scales, list) or not scales or not all(
+        isinstance(item, str) and item in SCALES for item in scales
+    ) or scale not in scales:
+        return ["routing.task_scale must identify the requested output level"]
+    required = required_documents(scales, virtual=virtual, benchmark=route.get("benchmark") is True)
+    missing = sorted(required.difference(documents))
+    if missing:
+        return ["routing.documents_read is missing: " + ", ".join(missing)]
+    return []
+
+
 def verify_run(run_dir: Path) -> int:
     """Verify the required pathology routing, execution, and evidence records."""
     manifest_path = run_dir / "pathology_manifest.json"
@@ -237,17 +274,22 @@ def verify_run(run_dir: Path) -> int:
     verify_manifest_result(run_dir, manifest, errors)
     verify_method(run_dir, errors, manifest)
     routing = as_mapping(manifest.get("routing"), "routing", errors)
-    documents = routing.get("documents_read")
-    if not isinstance(documents, list) or not all(isinstance(item, str) for item in documents):
-        errors.append("routing.documents_read must be a list of document paths")
-    else:
-        missing_documents = sorted(REQUIRED_DOCUMENTS.difference(documents))
-        if missing_documents:
-            errors.append("routing.documents_read is missing: " + ", ".join(missing_documents))
-
-    checks = as_mapping(manifest.get("quality_checks"), "quality_checks", errors)
     qc = manifest.get("acquisition_qc")
     virtual = isinstance(qc, dict) and qc.get("source_kind") == "virtual_slide"
+    legacy = "harness_revision" not in manifest
+    frozen_path = run_dir / "method_plan.frozen.json"
+    if frozen_path.is_file():
+        try:
+            plan = json.loads(frozen_path.read_text())["plan"]
+            if "harness_revision" in plan:
+                legacy = False
+                if "benchmark_session" in plan and routing.get("benchmark") is not True:
+                    errors.append("Record benchmark routing for a benchmark-bound method")
+        except (OSError, ValueError, TypeError, KeyError):
+            errors.append("Cannot verify routing against the frozen plan")
+    errors.extend(routing_errors(routing, virtual=virtual, legacy=legacy))
+
+    checks = as_mapping(manifest.get("quality_checks"), "quality_checks", errors)
     if not virtual:
         require_true(checks, "focus_passed", errors)
         require_true(checks, "coverage_passed", errors)
@@ -305,7 +347,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "intake":
         if args.request:
             try:
-                print(json.dumps(task_intake(json.loads(args.request.read_text())),indent=2))
+                request = json.loads(args.request.read_text())
+                print(json.dumps(task_intake(request), indent=2))
                 return 0
             except (OSError, ValueError, TypeError) as exc:
                 print(json.dumps({'status':'BLOCKED','pathology_result_allowed':False,'reason':str(exc)}))

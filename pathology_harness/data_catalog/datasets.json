@@ -1,0 +1,122 @@
+[
+  {
+    "name": "PanNuke",
+    "description": "Multi-organ H&E nuclear instance masks with five phenotypes (neoplastic, inflammatory, connective, dead and epithelial) across 19 tissues.",
+    "stain": "H&E",
+    "tissue": "multi-organ",
+    "schema": {
+      "unit": "fields",
+      "geometry": "nuclear instances",
+      "labels": "neoplastic, inflammatory, connective, dead, epithelial"
+    },
+    "source": "MicroWorld original dataset catalog",
+    "access": "Verify with publisher",
+    "license": "Unverified",
+    "split_notes": "Verify patient independence and exclusions"
+  },
+  {
+    "name": "NuCLS",
+    "description": "Breast H&E nuclear detection and phenotype annotations derived from TCGA-BRCA, containing both bounding boxes and segmentation contours.",
+    "stain": "H&E",
+    "tissue": "breast",
+    "schema": {
+      "unit": "fields",
+      "geometry": "nuclear boxes and contours",
+      "labels": "nuclear phenotype"
+    },
+    "source": "MicroWorld original dataset catalog",
+    "access": "Verify with publisher",
+    "license": "Unverified",
+    "split_notes": "Verify patient independence and exclusions"
+  },
+  {
+    "name": "BC-MultiSet",
+    "description": "Breast carcinoma H&E nuclear instances and three classes (tumor, fibroblast/stromal and pooled inflammatory) at nominal 40×.",
+    "stain": "H&E",
+    "tissue": "breast",
+    "schema": {
+      "unit": "fields",
+      "geometry": "nuclear instances",
+      "labels": "tumor, fibroblast/stromal, pooled inflammatory"
+    },
+    "source": "MicroWorld original dataset catalog",
+    "access": "Verify with publisher",
+    "license": "Unverified",
+    "split_notes": "Verify patient independence and exclusions"
+  },
+  {
+    "name": "GZMH-GLAND V2",
+    "description": "Breast H&E benign and malignant gland contours, with corrected source sampling of approximately 0.253 µm/px in our experiment.",
+    "stain": "H&E",
+    "tissue": "breast",
+    "schema": {
+      "unit": "fields",
+      "geometry": "gland contours",
+      "labels": "benign, malignant"
+    },
+    "source": "MicroWorld original dataset catalog",
+    "access": "Verify with publisher",
+    "license": "Unverified",
+    "split_notes": "Verify patient independence and exclusions"
+  },
+  {
+    "name": "UNMaSk DCIS",
+    "description": "Breast H&E tiles with expert whole-duct DCIS contours; exact source MPP and patient grouping require verification.",
+    "stain": "H&E",
+    "tissue": "breast",
+    "schema": {
+      "unit": "tiles",
+      "geometry": "whole-duct contours",
+      "labels": "DCIS"
+    },
+    "source": "MicroWorld original dataset catalog",
+    "access": "Verify with publisher",
+    "license": "Unverified",
+    "split_notes": "Verify patient independence and exclusions"
+  },
+  {
+    "name": "TIGER",
+    "description": "Breast H&E WSI/ROI annotations of tissue compartments (including healthy glands and in-situ tumor) and immune cells. The TCGA-derived subset includes BCSS and NuCLS annotations.",
+    "stain": "H&E",
+    "tissue": "breast",
+    "schema": {
+      "unit": "WSI and ROI",
+      "geometry": "compartment and cell annotations",
+      "labels": "healthy glands, in-situ tumor, immune cells"
+    },
+    "source": "MicroWorld original dataset catalog",
+    "access": "Verify with publisher",
+    "license": "Unverified",
+    "split_notes": "Verify patient independence and exclusions"
+  },
+  {
+    "name": "BEETLE",
+    "description": "Breast H&E WSI masks for invasive epithelium, pooled non-invasive epithelium, necrosis and other tissue.",
+    "stain": "H&E",
+    "tissue": "breast",
+    "schema": {
+      "unit": "WSI",
+      "geometry": "tissue masks",
+      "labels": "invasive epithelium, pooled non-invasive epithelium, necrosis, other tissue"
+    },
+    "source": "MicroWorld original dataset catalog",
+    "access": "Verify with publisher",
+    "license": "Unverified",
+    "split_notes": "Verify patient independence and exclusions"
+  },
+  {
+    "name": "TCGA-BRCA",
+    "description": "Breast cancer H&E whole slides with associated clinical and genomic data; dense pathology masks require separate annotations.",
+    "stain": "H&E",
+    "tissue": "breast",
+    "schema": {
+      "unit": "WSI",
+      "geometry": "clinical and genomic records",
+      "labels": "slide-linked metadata"
+    },
+    "source": "MicroWorld original dataset catalog",
+    "access": "Verify with publisher",
+    "license": "Unverified",
+    "split_notes": "Verify patient independence and exclusions"
+  }
+]

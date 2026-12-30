@@ -1,7 +1,7 @@
 # Legacy server handoff format
 
-This template records the fields supported by the legacy handoff parser. Use
-the [server registration instructions](server.md#virtual-viewer-service) for
+This template records the fields supported by the legacy handoff parser. Store a private copy in pathology_harness/server.local.md when using this format. Use
+the [server registration instructions](../pathology_harness/harness.py) for
 viewer setup and benchmark preflight. Store credentials and private keys in
 the operating system's SSH or keychain facilities.
 

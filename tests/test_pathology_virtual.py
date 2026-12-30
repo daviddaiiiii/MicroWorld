@@ -9,7 +9,8 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'pathology_harness'/'scripts'))
+from skills import required_documents
 from pathology_intake import new_manifest, verify_run
 from pathology_setup import new_preflight
 from pathology_virtual import sha256
@@ -37,7 +38,7 @@ def fixture(run):
     (run/'prompt.json').write_text(json.dumps(dict(id=source['prompt_id'],slide_id=source['slide_id'],
         bounds_level0=source['bounds_level0'],image_sha256=source['prompt_image_sha256'],
         actor='user',selection_cleared=False)))
-    manifest['routing']=dict(documents_read=['pathology/main.md','pathology/task.md'],task_scale='tissue',
+    manifest['routing']=dict(documents_read=sorted(required_documents(['structure'], virtual=True)),task_scale='structure',
         analysis_scope='roi',decision='direct_transfer',compatible=True,target_labels=['fixture'],
         actual_output_labels=['fixture'],training_domain='synthetic',validation_domain='synthetic',
         compatibility_rationale='test only',limitations='synthetic fixture, not specimen analysis')
@@ -101,7 +102,8 @@ class VirtualGateTests(unittest.TestCase):
         result,out=self.verify();self.assertEqual(result,0,out)
 
     def test_virtual_nuclear_task_needs_no_human_qc_or_objective(self):
-        self.manifest['routing']['task_scale']='nuclear';save(self.run,self.manifest)
+        self.manifest['routing'].update(task_scale='nuclear', documents_read=sorted(required_documents(['nuclear'], virtual=True)))
+        save(self.run,self.manifest)
         self.assertEqual(self.verify()[0],0)
 
     def test_virtual_requires_organ_and_stain_only(self):

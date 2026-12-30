@@ -5,11 +5,8 @@ import math
 from pathlib import Path
 
 
-def sha(path):
-    h=hashlib.sha256()
-    with Path(path).open('rb') as stream:
-        for block in iter(lambda:stream.read(8<<20),b''): h.update(block)
-    return h.hexdigest()
+from pathology_filehash import stable_filehash as sha
+from pathology_worker_receipt import verify_worker_receipt
 
 
 def safe(root, relative):
@@ -138,8 +135,11 @@ def verify_memory(run,manifest,source,execution):
         model_mpp=execution.get('preprocessing',{}).get('model_input_mpp')
         if not positive(model_mpp) or any(model_mpp[i]+1e-9<memory_mpp[i] for i in (0,1)):raise ValueError('Model requires finer pixels than the memory input provides')
         worker=json.loads(safe(run,manifest['artifacts'].get('memory_worker')).read_text())
-        if worker.get('isolation')!='landlock+seccomp' or worker.get('completed') is not True or worker.get('memory_receipt_sha256')!=sha(path) or worker.get('network_access') is not False:
-            raise ValueError('Execution requires a completed isolated memory worker')
+        frozen = run / "method_plan.frozen.json"
+        plan = json.loads(frozen.read_text())["plan"] if frozen.is_file() else manifest
+        verify_worker_receipt(worker, plan)
+        if worker.get("memory_receipt_sha256") != sha(path):
+            raise ValueError("Worker memory receipt mismatch")
         for context in source.get('context_records',[]):
             verify_receipt(safe(run,context['memory_receipt']),source['slide_sha256'],source['memory_session_id'])
     except (ValueError,KeyError,TypeError,OSError,ImportError) as exc:

@@ -20,3 +20,6 @@ dist/
 pathology/server.local.md
 pathology/microscope.local.*
 virtual-viewer/server.local.md
+pathology_harness/server.local.md
+pathology_harness/microscope.local.*
+pathology_harness/data_catalog/*.sqlite*

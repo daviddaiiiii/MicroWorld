@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-from settings import SERVER_MODE, viewer_agent_url
+from settings import TASK_SCALES, SERVER_MODE, viewer_agent_url
 STORAGE = os.environ.get('MICROWORLD_VIRTUAL_STORAGE')
 if STORAGE not in {None, 'local', 'server'}:
     raise RuntimeError('Choose local or server virtual storage')
@@ -65,7 +65,7 @@ TOOLS += [
     tool('get_agent_memory','Read saved captures, camera calibration, scan progress and coverage.',{'slide_id':SID},['slide_id']),
     tool('clear_agent_memory','Clear active Agent Memory for this slide by starting a fresh capture session. The user selection and prior evidence bundles are preserved.',{'slide_id':SID},['slide_id']),
     tool('plan_agent_scan','Plan ROI plus context or whole-slide coverage before acquisition; returns no new pixels.',
-         {'slide_id':SID,'task':{'type':'string','enum':['nuclear','cell','structure','tissue','wsi']},'bounds':BOUNDS,
+         {'slide_id':SID,'task':{'type':'string','enum':list(TASK_SCALES)},'bounds':BOUNDS,
           'margin_um':{'type':'number','minimum':0},'overlap':{'type':'number','minimum':0,'maximum':.5},
           'interval':{'type':'number','minimum':.1,'maximum':10},'required_mpp':{'type':'array','items':{'type':'number'},'minItems':2,'maxItems':2},'reason':{'type':'string'}},['slide_id','task','reason']),
     tool('control_agent_scan','Start, pause, resume or cancel a retained scan job.',
@@ -176,7 +176,7 @@ def main():
             if method=='initialize':
                 result={'protocolVersion':'2024-11-05','capabilities':{'tools':{}},
                         'serverInfo':{'name':'microworld-virtual-viewer','version':'0.2.0'},
-                        'instructions':f"MicroWorld virtual storage: {STORAGE or 'explicit endpoint'}. Read AGENTS.md and pathology/virtual_scanning.md. Check get_viewer_health and list_virtual_slides for metadata. Run mandatory task intake before specimen pixels or selecting regions. Calibrated camera and captured Agent Memory only. Record compatible model selection, verify execution and report scope and limitations."}
+                        'instructions':f"MicroWorld virtual storage: {STORAGE or 'explicit endpoint'}. Load pathology_harness/harness.py --source virtual_slide and read pathology_harness/virtual_scanning.md. For benchmarks use pathology_harness/benchmark_sessions.py. Check get_viewer_health and list_virtual_slides for metadata. Run mandatory task intake before specimen pixels or selecting regions. Calibrated camera and captured Agent Memory only. Record compatible model selection, verify execution and report scope and limitations."}
             elif method=='tools/list': result={'tools':TOOLS}
             elif method=='tools/call':
                 try: result={'content':call(params['name'],params.get('arguments',{}))}

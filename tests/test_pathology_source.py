@@ -5,7 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 
-TOOLS=Path(__file__).resolve().parents[1]/'tools'
+TOOLS=Path(__file__).resolve().parents[1]/'pathology_harness'/'scripts'
 sys.path.insert(0,str(TOOLS))
 from pathology_setup import source_intake
 
@@ -28,7 +28,7 @@ class SourceRoutingTests(unittest.TestCase):
         result=source_intake('virtual_slide',organ='provided organ')
         self.assertEqual(result['missing_metadata'],['stain'])
         self.assertEqual(result['prompt_service'],'virtual_viewer')
-        self.assertEqual(result['workflow'],'pathology/virtual_scanning.md')
+        self.assertEqual(result['workflow'],'pathology_harness/virtual_scanning.md')
         self.assertFalse(result['human_acquisition_qc_required'])
         self.assertFalse(result['objective_prompt_required'])
         self.assertTrue(result['agent_virtual_navigation'])

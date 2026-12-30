@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 from PIL import Image
+from settings import TASK_SCALES
 from store import digest, now, read_json, write_json
 
 PROFILE = {'id': 'virtual-camera-v1', 'reference_objective': 40,
@@ -437,7 +438,7 @@ class AgentMemory:
             session=self.session(sid); meta=self.store.meta(sid)
             if session.get('job') and session['job']['state'] in ('running','queued','paused'):
                 raise ValueError('Finish or cancel the existing scan first')
-            if task not in ('nuclear','cell','structure','tissue','wsi'): raise ValueError('Unknown task scale')
+            if task not in TASK_SCALES: raise ValueError('Unknown task scale')
             if not isinstance(reason,str) or not reason.strip(): raise ValueError('Record the acquisition purpose and scope')
             if type(margin_um) not in (int,float) or not math.isfinite(margin_um) or margin_um<0: raise ValueError('Invalid context margin')
             if type(overlap) not in (int,float) or not 0<=overlap<=.5: raise ValueError('Overlap must be 0–0.5')

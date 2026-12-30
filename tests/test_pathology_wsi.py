@@ -23,7 +23,7 @@ def wsi_fixture(run):
     s['model_input_sha256']=sha256(run/'features.npy');write('source_record.json',s)
     p=json.loads((run/'prompt.json').read_text());p.update(slide_id=s['slide_id'],bounds_level0=s['bounds_level0']);write('prompt.json',p)
     labels=['metastasis absent','metastasis present']
-    m['routing'].update(task_scale='wsi',analysis_scope='wsi',target_labels=labels,actual_output_labels=labels)
+    m['routing'].update(task_scale='wsi',documents_read=sorted(roi.required_documents(['wsi'], virtual=True)),analysis_scope='wsi',target_labels=labels,actual_output_labels=labels)
     m['inference']['actual_output_labels']=labels
     m['inference']['encoder_sha256']='e'*64
     c={k:s[k] for k in ('slide_sha256','model_input_sha256','slide_dimensions')}

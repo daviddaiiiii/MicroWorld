@@ -5,14 +5,10 @@ import re
 from pathlib import Path
 from datetime import datetime, timezone
 from pathology_setup import validate_virtual_metadata
-from pathology_filehash import stable_filehash
+from pathology_filehash import stable_filehash as sha256
 
 SHA = re.compile(r'^[a-f0-9]{64}$')
 MEMORY_REQUIRED_FROM = datetime(2026,11,12,11,58,36,tzinfo=timezone.utc)
-
-
-def sha256(path):
-    return stable_filehash(path)
 
 
 def safe_file(root, value):

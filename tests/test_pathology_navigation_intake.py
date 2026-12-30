@@ -1,7 +1,7 @@
 """Diagnostic navigation cannot become a model-free pathology route."""
 import importlib.util,json,subprocess,sys,tempfile,unittest
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'pathology_harness'/'scripts'))
 from pathology_setup import task_intake
 import pathology_method_gate as gate
 from test_pathology_method_gate import fixture,evidence
@@ -52,7 +52,7 @@ class NavigationIntakeTests(unittest.TestCase):
  def test_unregistered_jpeg_source_is_rejected_at_intake(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);evidence(root,'request.json',{**self.request(),'source_kind':'thumbnail'})
-   result=subprocess.run([sys.executable,str(REPO/'tools/pathology_intake.py'),'intake','--request',str(root/'request.json')],capture_output=True,text=True)
+   result=subprocess.run([sys.executable,str(REPO/'pathology_harness/scripts/pathology_intake.py'),'intake','--request',str(root/'request.json')],capture_output=True,text=True)
    self.assertEqual(result.returncode,1,result.stderr)
    decision=json.loads(result.stdout)
    self.assertEqual(decision['status'],'BLOCKED')

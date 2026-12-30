@@ -4,19 +4,18 @@ import re
 import shlex
 import subprocess
 import sys
-from settings import SETTINGS, SERVER_MODE
+from settings import SETTINGS, SERVER_MODE, server_alias
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SSH_ALIAS = 'microscope-gpu'
 
 
-def ssh_command():
-    resolved = subprocess.run(['ssh', '-G', SSH_ALIAS], capture_output=True, text=True)
+def ssh_command(alias):
+    resolved = subprocess.run(['ssh', '-G', alias], capture_output=True, text=True)
     host = re.search(r'^hostname (.+)$', resolved.stdout, re.M)
-    if resolved.returncode or not host or host.group(1) == SSH_ALIAS:
-        raise ValueError('Configure the microscope-gpu host alias in OpenSSH (~/.ssh/config)')
-    return ['ssh', '-o', 'BatchMode=yes', SSH_ALIAS]
+    if resolved.returncode or not host or host.group(1) == alias:
+        raise ValueError('No registered SSH server resolved. Ask the user which server to use.')
+    return ['ssh', '-o', 'BatchMode=yes', alias]
 
 
 class Remote:
@@ -28,15 +27,20 @@ class Remote:
             self.configure(SETTINGS)
             private = Path(self.workspace) / 'runtime/microworld-pathology/runtime.local.json'
             if private.is_file():
-                selected = json.loads(private.read_text()).get('analysis_python')
+                settings = json.loads(private.read_text())
+                if 'analysis_python' not in settings:
+                    return
+                selected = settings['analysis_python']
                 if not selected or not Path(selected).is_absolute() or not Path(selected).is_file():
                     raise ValueError('MicroWorld analysis runtime is unavailable')
                 self.python = selected
             return
-        self.alias = SSH_ALIAS
-        self.ssh = ssh_command()
+        self.alias = server_alias()
+        self.ssh = ssh_command(self.alias)
 
-        handoff = REPO / 'pathology/server.local.md'
+        handoff = REPO / 'pathology_harness/server.local.md'
+        if not handoff.is_file():
+            handoff = REPO / 'pathology/server.local.md'
         if handoff.is_file():
             self.configure(self.read_legacy_handoff(handoff.read_text()))
         else:

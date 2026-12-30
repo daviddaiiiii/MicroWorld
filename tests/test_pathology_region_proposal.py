@@ -11,11 +11,11 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pathology_harness" / "scripts"))
 import pathology_method_gate as gate
 import pathology_region_proposal as region
 from pathology_setup import task_intake
-from test_pathology_method_gate import evidence, fixture, route_fixture
+from test_pathology_method_gate import evidence, fixture, route_fixture, trial_fixture
 
 
 class RegionProposalFixture(unittest.TestCase):
@@ -83,7 +83,7 @@ class RegionProposalFixture(unittest.TestCase):
         grids = self.ref("out/grids.npz")
         memory = self.review_memory()
         worker = evidence(self.root, "out/memory_worker.json", dict(
-            completed=True, isolation="landlock+seccomp", network_access=False,
+            **trial_fixture(),
             source_digest=self.plan["source_digest"],
             method_gate={"plan_sha256": self.frozen["plan_sha256"]},
             adapter_sha256=self.plan["inference_adapter"]["sha256"],
@@ -158,7 +158,9 @@ class RegionProposalTests(RegionProposalFixture):
             ("Return a mask overlay", "model_only", False),
         ):
             with self.subTest(query=query, workflow=workflow):
-                routed = task_intake({**self.request, "query": query, "workflow": workflow})
+                request = {**self.request, "query": query, "workflow": workflow}
+                self.assertTrue(task_intake(request)["region_proposal_full_review_required"])
+                routed = task_intake(request, legacy=True)
                 self.assertTrue(routed["region_proposal_required"])
                 self.assertEqual(routed["region_proposal_full_review_required"], needs_review)
         without_plan = {key: value for key, value in self.plan.items() if key != "region_proposal"}
@@ -173,7 +175,7 @@ class RegionProposalTests(RegionProposalFixture):
         self.write_full([])
         code, result = self.cli()
         self.assertEqual(code, 1)
-        self.assertIn("Full Harness review incomplete", result["reason"])
+        self.assertIn("Review incomplete", result["reason"])
         manifest = dict(method_plan_sha256=self.frozen["plan_sha256"], source_digest=self.plan["source_digest"],
                         routing={"requested_endpoints": ["synthetic normal"]},
                         inference={"actual_output_labels": ["normal"],
@@ -181,7 +183,7 @@ class RegionProposalTests(RegionProposalFixture):
         with patch.object(gate, "DEFAULT_REGISTRY", self.registry):
             errors = []
             gate.verify_method(self.root, errors, manifest)
-            self.assertIn("Full Harness review incomplete", errors[0])
+            self.assertIn("Review incomplete", errors[0])
 
     def test_review_requires_all_recovery_candidates_and_retained_images(self):
         y, x = np.where(self.mask)
@@ -208,7 +210,7 @@ class RegionProposalTests(RegionProposalFixture):
         np.savez(self.root / "plain.npz", blend=self.blend, scores=self.scores / 2)
         self.plain["layers"] = self.ref("plain.npz")
         evidence(self.root, region.PLAIN_RECORD, self.plain)
-        self.assertIn("Incorrect Model-Only contextual scores", self.cli("--arm", "model_only")[1]["reason"])
+        self.assertIn("Incorrect worker contextual scores", self.cli("--arm", "model_only")[1]["reason"])
         np.savez(self.root / "plain.npz", blend=self.blend, scores=self.scores)
         self.plain["layers"] = self.ref("plain.npz")
         Image.new("RGB", self.raster["size"], (255, 0, 0)).save(self.root / "plain-heatmap.png")

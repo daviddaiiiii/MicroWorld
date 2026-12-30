@@ -8,8 +8,9 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote
 
+from settings import server_alias
 
-SSH_ALIAS = 'microscope-gpu'
+
 REMOTE_BROWSER_PORT = 8767
 REMOTE_AGENT_PORT = 8771
 REMOTE_ANALYSIS_PORT = 8772
@@ -60,7 +61,7 @@ def ssh_error(stderr):
     if 'host key verification failed' in detail:
         return 'GPU server SSH host verification failed. Check the trusted host key.'
     if 'could not resolve hostname' in detail:
-        return 'The microscope-gpu SSH host alias could not be resolved.'
+        return 'The configured SSH host alias could not be resolved. Ask which server to use.'
     if 'address already in use' in detail or 'could not request local forwarding' in detail:
         return 'The private GPU server forwarding ports are already in use.'
     return 'GPU server SSH connection ended unexpectedly.'
@@ -68,6 +69,7 @@ def ssh_error(stderr):
 
 class ServerConnection:
     def __init__(self, browser_port, agent_port, analysis_port=None):
+        self.alias = server_alias()
         self.browser_port = browser_port
         self.agent_port = agent_port
         self.analysis_port = analysis_port
@@ -138,7 +140,7 @@ class ServerConnection:
                 self._process = None
 
     def _preflight(self):
-        process = self._spawn([SSH_ALIAS, 'python3', '-'], stdin=subprocess.PIPE,
+        process = self._spawn([self.alias, 'python3', '-'], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             try:
@@ -173,7 +175,7 @@ class ServerConnection:
                     '-L', f'127.0.0.1:{self.agent_port}:127.0.0.1:{REMOTE_AGENT_PORT}']
         if self.analysis_port is not None:
             forwards.extend(['-L', f'127.0.0.1:{self.analysis_port}:127.0.0.1:{REMOTE_ANALYSIS_PORT}'])
-        process = self._spawn(['-N', '-o', 'ExitOnForwardFailure=yes', *forwards, SSH_ALIAS],
+        process = self._spawn(['-N', '-o', 'ExitOnForwardFailure=yes', *forwards, self.alias],
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.PIPE, text=True)
         try:

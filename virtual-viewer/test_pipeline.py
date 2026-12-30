@@ -35,7 +35,7 @@ class PipelineTests(unittest.TestCase):
         self.app.memory.capture(self.sid)
         p=self.prompt
         with patch('pipeline.mcp_server.call',return_value=[{'text':json.dumps(p)}]),contextlib.redirect_stdout(io.StringIO()):
-            return prepare(self.store.root,self.run,'tissue',organ=organ,stain=stain,prompt_id=prompt_id)
+            return prepare(self.store.root,self.run,'structure',organ=organ,stain=stain,prompt_id=prompt_id)
 
     def test_native_export_requires_no_acquisition_qc(self):
         result=self.prepare();self.assertEqual(result['metadata_errors'],[])

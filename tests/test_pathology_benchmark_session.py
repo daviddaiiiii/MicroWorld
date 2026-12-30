@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pathology_harness" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pathology_harness"))
 from pathology_benchmark import session as benchmark
 from pathology_method_gate import GateError, digest, write_new
 
@@ -219,7 +220,7 @@ class BenchmarkSessionTests(unittest.TestCase):
         self.assertEqual(status, 0)
         command = run.call_args.args[0]
         self.assertEqual(command[0], str(node.resolve()))
-        self.assertTrue(command[1].endswith("/tools/pathology_benchmark/chatgpt_connect.mjs"))
+        self.assertTrue(command[1].endswith("/pathology_harness/pathology_benchmark/chatgpt_connect.mjs"))
         self.assertEqual(command[2:5], [str(sdk), str(registration.resolve()), "--"])
         self.assertEqual(command[7:], ["predict", "--root", str(self.root), "--run", "agent-1",
                                        "--inputs", str(inputs)])

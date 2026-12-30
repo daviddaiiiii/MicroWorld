@@ -39,7 +39,7 @@ if (new URLSearchParams(location.search).get('embedded') === '1') document.docum
    </div>
    <p id="agent-status" class="hint" role="status">No agent navigation yet.</p>
    <div class="scan-actions"><button id="capture-field">Capture field</button><button id="move-roi">Go to ROI</button></div>
-   <label class="scan-label">Task scope<select id="scan-task"><option value="nuclear">Nuclear / cell ROI</option><option value="structure">Structure ROI</option><option value="tissue">Tissue ROI</option><option value="wsi">Whole slide</option></select></label>
+   <label class="scan-label">Task scope<select id="scan-task"><option value="nuclear">Nuclear / cell ROI</option><option value="structure">Structure or tissue compartment ROI</option><option value="wsi">Whole slide</option></select></label>
    <label class="scan-label">Context margin (µm)<input id="scan-margin" type="number" min="0" value="0"></label>
    <label class="scan-label">Seconds per field<input id="scan-interval" type="number" min="0.1" max="10" step="0.1" value="0.5"></label>
    <div class="scan-actions"><button id="scan-start">Scan into memory</button><button id="scan-pause" disabled>Pause</button><button id="scan-resume" disabled>Resume</button><button id="scan-cancel" disabled>Cancel</button></div>

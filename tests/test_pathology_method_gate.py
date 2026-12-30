@@ -1,14 +1,19 @@
 import copy,json,sys,tempfile,unittest,importlib.util,subprocess
 from unittest.mock import patch
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'pathology_harness'/'scripts'))
 import pathology_method_gate as g
 
 def evidence(root,name,obj):
  p=root/name;p.write_text(json.dumps(obj));return {'path':name,'sha256':g.filehash(p)}
 
+def trial_fixture():
+ return dict(isolation="staged-container-v1", completed=True, network_access=False,
+             trial_id="microworld-" + "a"*32, worker_image="sha256:" + "b"*64,
+             uid=65534, gid=65534, read_only_inputs=True)
+
 def selection_fixture(plan):
- return dict(task_intake=plan['task_intake'], model='fixture', method_id=plan['method_id'],
+ return dict(task_intake=plan['task_intake'], model='GPFM', method_id=plan['method_id'],
              method='Synthetic trained spatial head', scope='Fixture ROI', domain='Synthetic data',
              preprocessing='Fixture crop', independent=True,
              evidence=[dict(source='Fixture model documentation', finding='Labels and sampling match')],
@@ -44,7 +49,7 @@ def checkpoint_fixture(plan, status='compatible'):
  return record
 
 def proposal_fixture(plan):
- return dict(outcome='viable', starting_model='Synthetic encoder', supported_scope='Supported synthetic labels',
+ return dict(outcome='viable', starting_model='GPFM', supported_scope='Supported synthetic labels',
              unsupported_scope='Unsupported labels remain unmarked', method_id=plan['method_id'], approach='Train a dense decoder on independent masks.',
              validation='Use patient-disjoint train, calibration and test splits.',
              endpoint_plan={entry['id']:dict(strategy='adapt',datasets=['Fixture dataset'],evidence='Matched annotations')
@@ -245,6 +250,29 @@ class MethodRoutingTests(unittest.TestCase):
         evidence(self.root, 'plan.json', self.plan)
         return g.freeze(self.root, self.root / 'plan.json', self.registry)
 
+    def test_only_catalog_models_can_start_selection(self):
+        for model in ("Unknown", "GPFM + Unknown", "GPFM + CONCH", "CellViT + ABMIL"):
+            with self.subTest(model=model), self.assertRaisesRegex(g.GateError, "listed"):
+                g.record_method_route(self.root, "selection", {**selection_fixture(self.plan), "model": model})
+        self.assertFalse((self.root / g.METHOD_ROUTE).exists())
+        result = g.record_method_route(self.root, "selection", {
+            **selection_fixture(self.plan), "model": "GPFM + ABMIL"
+        })
+        self.assertEqual(result["selection"]["catalog_models"], ["GPFM", "ABMIL"])
+
+    def test_adaptation_can_use_new_data_but_cannot_switch_models(self):
+        select_fixture(self.root, self.plan)
+        g.record_method_route(self.root, "discovery", {})
+        g.record_method_route(self.root, "checkpoint", checkpoint_fixture(self.plan, "unavailable"))
+        proposal = proposal_fixture(self.plan)
+        proposal["datasets"][0]["source"] = "External synthetic cohort"
+        proposal["endpoint_plan"]["normal"]["datasets"] = ["External synthetic cohort"]
+        for model in ("Unknown", "Virchow2"):
+            with self.subTest(model=model), self.assertRaisesRegex(g.GateError, "catalog"):
+                g.record_method_route(self.root, "proposal", {**proposal, "starting_model": model})
+        result = g.record_method_route(self.root, "proposal", proposal)
+        self.assertEqual(result["status"], "WAITING_ADAPTATION_DECISION")
+
     def test_wrapped_discovery_runs_only_after_independent_selection(self):
         marker = self.root / 'lookup-ran'
         command = ('--', sys.executable, '-c',
@@ -283,7 +311,7 @@ class MethodRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(g.GateError, 'ADAPTATION_RESEARCH_REQUIRED'):
             self.freeze()
         record = proposal_fixture(self.plan)
-        record.update(outcome='viable', starting_model='Fixture checkpoint',
+        record.update(outcome='viable', starting_model='GPFM',
                       supported_scope='Normal nuclei from the requested label set',
                       unsupported_scope='Rare types remain unlabeled.')
         dataset = record['datasets'][0]

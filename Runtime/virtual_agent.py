@@ -29,7 +29,7 @@ def workflow_directory(root):
     workspace = root / 'Workspace/VirtualPathology'
     workspace.mkdir(parents=True, exist_ok=True)
     shutil.copy2(bundled / 'AGENTS.md', workspace / 'AGENTS.md')
-    for name in ('pathology', 'tools', 'virtual-viewer'):
+    for name in ('pathology_harness', 'virtual-viewer'):
         target = workspace / name
         if not target.exists() and not target.is_symlink():
             target.symlink_to(bundled / name, target_is_directory=True)

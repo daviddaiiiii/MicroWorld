@@ -12,7 +12,7 @@ from pathlib import Path
 
 from slide_records import read_json
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'pathology_harness'/'scripts'))
 from pathology_intake import verify_run
 from pathology_method_gate import improvement_summary, receipt, require_task_intake
 from pathology_region_proposal import FULL_RECORD, MASK_OVERLAY, PLAIN_RECORD
@@ -115,7 +115,7 @@ def result_file(store,sid,rid,kind):
         plan = read_json(run/'method_plan.frozen.json', {}).get('plan', {})
         raster = plan.get('region_proposal')
         if isinstance(raster, dict) and raster.get('visualization') == MASK_OVERLAY:
-            routed = require_task_intake(plan, run)
+            routed = require_task_intake(plan, run, legacy="harness_revision" not in plan)
             if routed['region_proposal_required']:
                 record = FULL_RECORD if routed['region_proposal_full_review_required'] else PLAIN_RECORD
                 return receipt(run, read_json(run/record)['overlay'])

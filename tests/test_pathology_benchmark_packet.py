@@ -9,7 +9,8 @@ from unittest.mock import Mock, patch
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pathology_harness" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pathology_harness"))
 from pathology_benchmark import packet
 from pathology_benchmark import session as benchmark
 from pathology_method_gate import GateError, filehash

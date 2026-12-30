@@ -17,7 +17,7 @@ Image.new('RGB',(600,400),(215,225,215)).save(image)
 app=create_app(root/'data');store=app.store
 meta=store.ingest(image);sid=meta['id'];store.activate(sid)
 p=store.freeze(sid,[100,100,200,150])
-write_json(store.root/'runs/test_case/case_status.json',dict(run_id='test_case',slide_id=sid,prompt_id=p['id'],case_state='ACTIVE',model_status='blocked',result_verified=False,task_scale='tissue',analysis_scope='roi',next_action='Select a compatible tissue model. No prediction has run.',updated_at=now()))
+write_json(store.root/'runs/test_case/case_status.json',dict(run_id='test_case',slide_id=sid,prompt_id=p['id'],case_state='ACTIVE',model_status='blocked',result_verified=False,task_scale='structure',analysis_scope='roi',next_action='Select a compatible tissue model. No prediction has run.',updated_at=now()))
 agent=store.freeze(sid,[100,100,100,100],actor='agent')
 session=app.memory.session(sid)
 write_json(store.root/'runs/agent_case/case_status.json',dict(run_id='agent_case',slide_id=sid,prompt_id=agent['id'],case_state='ACTIVE',model_status='blocked',result_verified=False,task_scale='nuclear',analysis_scope='roi',next_action='Agent region awaiting a model.',updated_at=now()))
