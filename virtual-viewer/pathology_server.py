@@ -18,6 +18,10 @@ UTILITIES = {
     'pathology_harness/harness.py', 'pathology_harness/build_catalog.py',
     'pathology_harness/benchmark_sessions.py',
 }
+APPROVAL_COMMANDS = {
+    'decide-selection', 'decide-checkpoint', 'decide-adaptation',
+    'decide-adapted-checkpoint', 'authorize-adaptation',
+}
 
 
 def release_files():
@@ -171,6 +175,11 @@ else:raise RuntimeError('MicroWorld results service did not become ready')
 def command(remote, script, args, analysis=False, runtime=None):
     if script not in UTILITIES:
         raise ValueError('Select a tracked pathology workflow utility')
+    if script == 'pathology_harness/scripts/pathology_method_gate.py' and args and args[0] in APPROVAL_COMMANDS:
+        raise ValueError(
+            'User approval decisions must run in the user Paseo session so the harness can verify '
+            'the user transcript; do not route decision-writing commands through the server helper'
+        )
     benchmark = script == 'pathology_harness/benchmark_sessions.py'
     if benchmark and (not args or args[0] != 'worker'):
         raise ValueError('Only the isolated benchmark worker runs through the server helper')

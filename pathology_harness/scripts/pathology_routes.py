@@ -8,6 +8,12 @@ from pathlib import Path
 from pathology_setup import SHA256_RE, task_intake
 
 from pathology_evidence import digest, need, now, number, read, receipt, text
+from pathology_approvals import (
+    APPROVAL_STAGES,
+    bind_user_approval,
+    pending_request,
+    validate_user_approval,
+)
 
 
 from pathology_checkpoints import (
@@ -26,8 +32,8 @@ from pathology_checkpoints import (
 )
 
 METHOD_ROUTE = "method_route.jsonl"
-ROUTE_VERSION = 3
-STRUCTURED_ROUTE_VERSIONS = (2, 3)
+ROUTE_VERSION = 4
+STRUCTURED_ROUTE_VERSIONS = (2, 3, 4)
 
 
 def route_version(events):
@@ -120,6 +126,41 @@ def route_status_v3(events):
     )
 
 
+def route_status_v4(events):
+    if "selection" not in events:
+        return "METHOD_SELECTION_REQUIRED"
+    selection_decision = events.get("selection_decision")
+    if selection_decision is None:
+        return "WAITING_SELECTION_APPROVAL"
+    if selection_decision["decision"] == "stop":
+        return "ROUTE_STOPPED"
+    if "discovery" not in events:
+        return "CHECKPOINT_DISCOVERY_READY"
+    if "checkpoint" not in events:
+        return "CHECKPOINT_DISCOVERY_STARTED"
+    if "proposal" not in events:
+        return "ADAPTATION_RESEARCH_REQUIRED"
+    if "adaptation_decision" in events:
+        decision = events["adaptation_decision"]["decision"]
+        return {
+            "use_existing": "CHECKPOINT_RESOLVED",
+            "decline_adaptation_and_use_existing": "CHECKPOINT_RESOLVED",
+            "stop": "ROUTE_STOPPED",
+            "keep_searching": "ADAPTATION_SEARCH_CONTINUES",
+        }[decision]
+    if "approval" not in events:
+        return "WAITING_ADAPTATION_DECISION"
+    if "adapted_checkpoint" not in events:
+        return "ADAPTATION_AUTHORIZED"
+    if "adapted_decision" not in events:
+        return "WAITING_ADAPTED_CHECKPOINT_DECISION"
+    return (
+        "ADAPTED_CHECKPOINT_RESOLVED"
+        if events["adapted_decision"]["decision"] == "use_adapted"
+        else "ROUTE_STOPPED"
+    )
+
+
 def route_status_legacy(events):
     if "selection" not in events:
         return "METHOD_SELECTION_REQUIRED"
@@ -145,10 +186,12 @@ def route_status(events):
         return route_status_v2(events)
     if version == 3:
         return route_status_v3(events)
+    if version == 4:
+        return route_status_v4(events)
     return route_status_legacy(events)
 
 
-def validate_route_event(root, events, stage, record):
+def expected_route_stage(events):
     base = {
         "METHOD_SELECTION_REQUIRED": "selection",
         "CHECKPOINT_DISCOVERY_READY": "discovery",
@@ -157,8 +200,8 @@ def validate_route_event(root, events, stage, record):
         "WAITING_USER": "approval",
     }
     version = route_version(events)
-    if version == 3:
-        expected = {
+    if version in (3, 4):
+        return {
             **base,
             "WAITING_SELECTION_APPROVAL": "selection_decision",
             "WAITING_ADAPTATION_DECISION": ("approval", "adaptation_decision"),
@@ -166,8 +209,8 @@ def validate_route_event(root, events, stage, record):
             "ADAPTATION_AUTHORIZED": ("training_execution", "adapted_checkpoint"),
             "WAITING_ADAPTED_CHECKPOINT_DECISION": "adapted_decision",
         }.get(route_status(events))
-    elif version == 2:
-        expected = {
+    if version == 2:
+        return {
             **base,
             "WAITING_SELECTION_APPROVAL": "selection_decision",
             "WAITING_CHECKPOINT_DECISION": "checkpoint_decision",
@@ -176,8 +219,12 @@ def validate_route_event(root, events, stage, record):
             "ADAPTATION_AUTHORIZED": ("training_execution", "adapted_checkpoint"),
             "WAITING_ADAPTED_CHECKPOINT_DECISION": "adapted_decision",
         }.get(route_status(events))
-    else:
-        expected = base.get(route_status(events))
+    return base.get(route_status(events))
+
+
+def validate_route_event(root, events, stage, record, route_head=None, used_turn_ids=None):
+    version = route_version(events)
+    expected = expected_route_stage(events)
     allowed = expected if isinstance(expected, tuple) else (expected,)
     need(stage in allowed, f"Cannot record {stage} while method route is {route_status(events)}")
     need(isinstance(record, dict), f"Method route {stage} must be an object")
@@ -212,7 +259,7 @@ def validate_route_event(root, events, stage, record):
                 isinstance(pair, list) and len(pair) == 2 and all(number(v) and v > 0 for v in pair),
                 f"Method route {field} needs a positive X/Y pair",
             )
-        if record.get("route_version") == ROUTE_VERSION:
+        if record.get("route_version") in (3, ROUTE_VERSION):
             route_fields(
                 record, ("target_organ", "target_stain", "starting_weights", "task_head", "adaptation_route")
             )
@@ -298,11 +345,24 @@ def validate_route_event(root, events, stage, record):
             accept_limitations(record, proposal_limitations(events["proposal"], events["checkpoint"]))
     if stage == "adaptation_decision":
         route_fields(record, ("user_authorization",))
+        allowed = ["use_existing", "keep_searching", "stop"]
+        if route_version(events) >= 4:
+            allowed.append("decline_adaptation_and_use_existing")
         need(
-            record.get("decision") in ("use_existing", "keep_searching", "stop"),
+            record.get("decision") in allowed,
             "Choose existing checkpoint, keep searching or stop",
         )
-        if record["decision"] == "use_existing":
+        if record["decision"] == "decline_adaptation_and_use_existing":
+            need(
+                events["proposal"].get("outcome") == "viable",
+                "Declining adaptation is reserved for a viable adaptation proposal",
+            )
+        if route_version(events) >= 4 and record["decision"] == "use_existing":
+            need(
+                events["proposal"].get("outcome") != "viable",
+                "A viable adaptation proposal requires the explicit decline_adaptation_and_use_existing decision",
+            )
+        if record["decision"] in ("use_existing", "decline_adaptation_and_use_existing"):
             checkpoint = events["checkpoint"]
             if route_version(events) == 2:
                 need(
@@ -381,18 +441,45 @@ def validate_route_event(root, events, stage, record):
                 "No verified usable adapted checkpoint is available",
             )
             accept_limitations(record, checkpoint_limitations(events["adapted_checkpoint"]))
+    if version is not None and version >= 4 and stage in APPROVAL_STAGES:
+        validate_user_approval(events, stage, record, route_head=route_head, used_turn_ids=used_turn_ids)
+
+
+def _used_turn_ids(stream):
+    position = stream.tell()
+    stream.seek(0)
+    used = set()
+    for line in stream:
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        record = row.get("record") if isinstance(row, dict) else None
+        if isinstance(record, dict) and isinstance(record.get("user_approval"), dict):
+            turn = record["user_approval"].get("user_turn_id")
+            if text(turn):
+                used.add(turn)
+    stream.seek(position)
+    return used
 
 
 def read_route(root, stream):
     events = {}
     previous = None
+    used_turns = set()
     for line in stream:
         row = json.loads(line)
         need(isinstance(row, dict), "Invalid method route event")
         sha256 = row.pop("sha256", None)
         need(row.get("previous_sha256") == previous and digest(row) == sha256, "Method route history changed")
         stage, record = row["stage"], row["record"]
-        validate_route_event(root, events, stage, record)
+        validate_route_event(root, events, stage, record, route_head=previous, used_turn_ids=set(used_turns))
+        if isinstance(record, dict) and isinstance(record.get("user_approval"), dict):
+            turn = record["user_approval"].get("user_turn_id")
+            if text(turn):
+                used_turns.add(turn)
         if stage == "proposal" and route_status(events) == "ADAPTATION_SEARCH_CONTINUES":
             events.pop("adaptation_decision")
         events[stage] = record
@@ -420,12 +507,25 @@ def record_method_route(root, stage, record):
         fcntl.flock(stream, fcntl.LOCK_EX)
         stream.seek(0)
         events, previous = read_route(root, stream)
+        current_head = previous
         if stage != "discovery" or stage not in events:
-            validate_route_event(root, events, stage, record)
+            used_turns = _used_turn_ids(stream)
+            expected = expected_route_stage(events)
+            allowed = expected if isinstance(expected, tuple) else (expected,)
+            need(stage in allowed, f"Cannot record {stage} while method route is {route_status(events)}")
+            if route_version(events) is not None and route_version(events) >= 4 and stage in APPROVAL_STAGES:
+                record = bind_user_approval(
+                    root, events, stage, record, route_head=previous, used_turn_ids=used_turns
+                )
+            validate_route_event(
+                root, events, stage, record, route_head=previous, used_turn_ids=used_turns
+            )
             row = dict(stage=stage, record=record, previous_sha256=previous, recorded_at=now())
-            stream.write(json.dumps({**row, "sha256": digest(row)}, sort_keys=True) + "\n")
+            row_sha = digest(row)
+            stream.write(json.dumps({**row, "sha256": row_sha}, sort_keys=True) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
+            current_head = row_sha
             if stage == "proposal" and route_status(events) == "ADAPTATION_SEARCH_CONTINUES":
                 events.pop("adaptation_decision")
             events[stage] = record
@@ -504,6 +604,17 @@ def record_method_route(root, stage, record):
                 )
             elif proposal.get("verification_step"):
                 result["decision_options"].insert(0, "Verify this dataset")
+        if route_version(events) is not None and route_version(events) >= 4:
+            request = pending_request(events, current_head)
+            if request is not None:
+                result["approval_request"] = request
+                labels = [option["label"] for option in request["options"]]
+                if (result["status"] == "WAITING_ADAPTATION_DECISION"
+                        and events["proposal"].get("outcome") == "blocked"
+                        and events["proposal"].get("verification_step")
+                        and "Verify this dataset" not in labels):
+                    labels.insert(0, "Verify this dataset")
+                result["decision_options"] = labels
         return result
 
 

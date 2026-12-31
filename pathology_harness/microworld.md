@@ -24,9 +24,8 @@ For a new case, use a unique run ID. Keep the original task request, method sele
 ```sh
 python3 virtual-viewer/pathology_server.py run pathology_harness/scripts/pathology_intake.py intake --request runs/planning/CASE/request.json
 python3 virtual-viewer/pathology_server.py run pathology_harness/scripts/pathology_method_gate.py select-method --run-dir runs/planning/CASE --request runs/planning/CASE/request.json --record runs/planning/CASE/selection.json
-python3 virtual-viewer/pathology_server.py run pathology_harness/scripts/pathology_method_gate.py decide-selection --run-dir runs/planning/CASE --decision approve --approval "User approves the proposed selection"
 ```
-Use the remaining approval and verification commands from harness.py with the same server prefix.
+The gate returns a transcript-bound `approval_request` with a code and required reply terms. Present it to the user in the Paseo conversation and wait for the user-role reply. Approval decisions (`decide-*` and `authorize-adaptation`) are blocked through `pathology_server.py run`; run those commands in the user Paseo session with access to the route directory and `PASEO_AGENT_ID` so the harness can verify the user transcript itself. Do not pass agent-written approval text with `--approval`. Use the remaining verification commands from harness.py with the same server prefix.
 After capture, use the configured deployment's viewer data directory (normally `virtual-viewer-data`) and canonical run location. For an ROI:
 ```sh
 python3 virtual-viewer/pathology_server.py run virtual-viewer/pipeline.py --run-dir runs/virtual_viewer/CASE prepare --data-dir virtual-viewer-data --prompt-id PROMPT --task structure --organ ORGAN --stain STAIN --input-mpp X Y

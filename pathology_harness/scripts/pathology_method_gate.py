@@ -196,13 +196,21 @@ def main(argv=None):
         decisions = {
             "decide-selection": ["approve", "stop"],
             "decide-checkpoint": ["use_existing", "research", "stop"],
-            "decide-adaptation": ["use_existing", "keep_searching", "stop"],
+            "decide-adaptation": [
+                "use_existing",
+                "decline_adaptation_and_use_existing",
+                "keep_searching",
+                "stop",
+            ],
             "decide-adapted-checkpoint": ["use_adapted", "stop"],
         }
         if name in decisions:
             command.add_argument("--decision", choices=decisions[name], required=True)
         if name == "authorize-adaptation" or name in decisions:
-            command.add_argument("--approval", required=True)
+            command.add_argument(
+                "--approval",
+                help=argparse.SUPPRESS,
+            )
         if name in ("authorize-adaptation", "decide-adaptation", "decide-adapted-checkpoint"):
             command.add_argument(
                 "--accept-limitation",
@@ -275,6 +283,10 @@ def main(argv=None):
             "decide-adaptation",
             "decide-adapted-checkpoint",
         ):
+            need(
+                not getattr(a, "approval", None),
+                "--approval text is not accepted; authorization is verified from the user's transcript message",
+            )
             stage = {
                 "decide-selection": "selection_decision",
                 "decide-checkpoint": "checkpoint_decision",
@@ -286,17 +298,20 @@ def main(argv=None):
                 stage,
                 dict(
                     decision=a.decision,
-                    user_authorization=a.approval,
                     accepted_limitations=getattr(a, "accept_limitation", []),
                 ),
             )
         elif a.command == "propose-adaptation":
             result = record_method_route(a.run_dir, "proposal", read(a.record))
         elif a.command == "authorize-adaptation":
+            need(
+                not getattr(a, "approval", None),
+                "--approval text is not accepted; authorization is verified from the user's transcript message",
+            )
             result = record_method_route(
                 a.run_dir,
                 "approval",
-                {"user_authorization": a.approval, "accepted_limitations": a.accept_limitation},
+                {"accepted_limitations": a.accept_limitation},
             )
         elif a.command == "run-adaptation":
             result = require_adaptation_authorization(a.run_dir.resolve())
