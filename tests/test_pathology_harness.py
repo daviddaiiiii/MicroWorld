@@ -96,6 +96,10 @@ class BlindedTests(unittest.TestCase):
                          runs=["first", "second"], initial_views=["start"], additional_view_budget=1,
                          views={key: self.view(key) for key in ("start", "detail")})
         self.digest = benchmark.init(self.root, self.plan, self.status)
+        route_patch = patch.object(benchmark, "require_method_route",
+                                   return_value={"path": "method_route.jsonl", "sha256": "a" * 64})
+        route_patch.start()
+        self.addCleanup(route_patch.stop)
         self.methods = {run: self.method(run) for run in self.plan["runs"]}
         self.registry = self.base / "registry.jsonl"
         self.registry.touch()
@@ -122,7 +126,9 @@ class BlindedTests(unittest.TestCase):
         folder.mkdir()
         write_new(folder / "request.json", self.request)
         write_new(folder / "method_plan.frozen.json", {"plan": {
-            "benchmark_session": {"design_sha256": self.digest, "run": run}, "harness_revision": 2,
+            "benchmark_session": {"design_sha256": self.digest, "run": run},
+            "harness_revision": benchmark.CURRENT_REVISION,
+            "method_route": {"path": "method_route.jsonl", "sha256": "a" * 64},
             "query": self.request["query"], "source_digest": "synthetic",
             "task_intake": self.ref(folder / "request.json"), "inference_adapter": {"path": "adapter.py"},
             "inference_model": {"path": "weights.pt"}}})
@@ -196,6 +202,37 @@ class BlindedTests(unittest.TestCase):
             (self.root / "first/prediction.json").write_text("{}")
             with self.assertRaisesRegex(ValueError, "hash mismatch"):
                 benchmark.audit(self.root, self.registry)
+
+    def test_legacy_method_requires_verified_current_route(self):
+        study = benchmark.design(self.root)
+        folder = self.base / "unrouted"
+        folder.mkdir()
+        write_new(folder / "request.json", self.request)
+        write_new(folder / "method_plan.frozen.json", {"plan": {
+            "benchmark_session": {"design_sha256": self.digest, "run": "first"},
+            "harness_revision": benchmark.CURRENT_REVISION, "query": self.request["query"],
+            "source_digest": "synthetic", "task_intake": self.ref(folder / "request.json"),
+            "inference_adapter": {"path": "adapter.py"}, "inference_model": {"path": "weights.pt"}}})
+        with self.assertRaisesRegex(ValueError, "verified method route"):
+            benchmark.method_for(study, "first", folder)
+        with patch.object(benchmark, "require_method_route", side_effect=ValueError("route blocked")):
+            with self.assertRaisesRegex(ValueError, "route blocked"):
+                benchmark.method_for(study, "first", self.methods["first"])
+
+    def test_legacy_reused_outputs_are_rejected(self):
+        model = Mock(return_value=self.response("one", prediction={"objects": []}))
+        def proof(folder, result, worker, registry):
+            return {"status": "INFERENCE_BOUND", "result_sha256": result["sha256"],
+                    "trial_id": "first-trial"}
+
+        with patch.object(benchmark, "verify_result", side_effect=proof):
+            self.predict("first", model)
+        seal_path = self.root / "first/sealed.json"
+        seal = json.loads(seal_path.read_text())
+        seal["reused_from"] = "older-run"
+        seal_path.write_text(json.dumps(seal))
+        with self.assertRaisesRegex(ValueError, "cannot be reused"):
+            benchmark.audit(self.root, self.registry)
 
     def test_reject_unlisted_view(self):
         model = Mock(return_value=self.response("one", view="../private"))

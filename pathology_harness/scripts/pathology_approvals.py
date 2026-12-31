@@ -297,10 +297,14 @@ def _used_turns(events, used_turn_ids=None):
     return used
 
 
+CURRENT_APPROVAL_SCHEMA = 3
+
+
 def bind_user_approval(root, events, stage, record, route_head=None, used_turn_ids=None):
     """Populate record with proof of a real user-role approval message."""
+    version = events.get("selection", {}).get("route_version", 0)
     need(
-        events.get("selection", {}).get("route_version", 0) >= 4,
+        version >= 4,
         "Transcript-bound approval is required for new routes",
     )
     if stage == "approval" and events.get("proposal", {}).get("outcome") != "viable":
@@ -332,8 +336,13 @@ def bind_user_approval(root, events, stage, record, route_head=None, used_turn_i
     )
     message = matches[-1]
     content = message.get("content", "")
+    current = version >= 6
+    need(
+        not current or "user_authorization" not in record,
+        "Current routes do not accept free-text user_authorization; only verified user_approval is valid",
+    )
     proof = {
-        "schema_version": 2,
+        "schema_version": CURRENT_APPROVAL_SCHEMA if current else 2,
         "request_id": request["request_id"],
         "code": request["code"],
         "route_head_sha256": request["route_head_sha256"],
@@ -345,17 +354,65 @@ def bind_user_approval(root, events, stage, record, route_head=None, used_turn_i
         "user_message_sha256": hashlib.sha256(content.encode()).hexdigest(),
         "source": message.get("source", "trusted_user_transcript"),
     }
-    updated = {**record, "user_authorization": content, "user_approval": proof}
+    if current:
+        # Current routes retain only the verified user_approval proof; free-text
+        # user_authorization is not a deciding field and is never stored.
+        updated = {key: value for key, value in record.items() if key != "user_authorization"}
+        updated["user_approval"] = proof
+    else:
+        updated = {**record, "user_authorization": content, "user_approval": proof}
     if stage == "approval":
         updated["decision"] = decision
     return updated
 
 
+def _validate_current_user_approval(request, stage, record, option, decision):
+    need(
+        "user_authorization" not in record,
+        "Current routes do not accept free-text user_authorization; only verified user_approval is valid",
+    )
+    proof = record.get("user_approval")
+    need(isinstance(proof, dict), "Route decision requires verified user_approval evidence")
+    need(
+        proof.get("schema_version") == CURRENT_APPROVAL_SCHEMA,
+        "Route decision requires current user_approval evidence",
+    )
+    accepted = _accepted(record)
+    need(
+        proof.get("request_id") == request["request_id"], "Approval is for a different pending request"
+    )
+    need(proof.get("code") == request["code"], "Approval code does not match the pending request")
+    need(
+        proof.get("route_head_sha256") == request["route_head_sha256"],
+        "Approval is bound to a different route head",
+    )
+    need(
+        proof.get("hashes") == request["hashes"],
+        "Approval hashes do not match the pending proposal or checkpoint",
+    )
+    need(proof.get("decision") == decision, "Approval decision differs from the recorded decision")
+    need(
+        proof.get("accepted_limitations") == sorted(accepted),
+        "Approval limitations differ from the recorded decision",
+    )
+    need(
+        proof.get("required_terms") == option["required_terms"],
+        "Approval terms differ from the pending request",
+    )
+    turn = proof.get("user_turn_id")
+    need(text(turn), "Approval lacks a user turn ID")
+    digest_value = proof.get("user_message_sha256")
+    need(
+        isinstance(digest_value, str) and re.fullmatch(r"[0-9a-f]{64}", digest_value),
+        "Approval lacks a valid user message digest",
+    )
+    need(text(proof.get("source")), "Approval lacks its verified transcript source")
+
+
 def validate_user_approval(events, stage, record, route_head=None, used_turn_ids=None):
     """Re-validate the hash-bound proof recorded in a route event."""
-    if events.get("selection", {}).get("route_version", 0) < 4:
-        return
-    if stage not in APPROVAL_STAGES:
+    version = events.get("selection", {}).get("route_version", 0)
+    if version < 4 or stage not in APPROVAL_STAGES:
         return
     request = pending_request(events, route_head)
     need(request is not None, "Approval was recorded without a pending request")
@@ -366,6 +423,11 @@ def validate_user_approval(events, stage, record, route_head=None, used_turn_ids
         sorted(accepted) == option["accepted_limitations"] and len(set(accepted)) == len(accepted),
         f"User decision must explicitly acknowledge these limited or unsupported endpoints: {option['accepted_limitations']}",
     )
+    if version >= 6:
+        _validate_current_user_approval(request, stage, record, option, decision)
+        turn = record["user_approval"]["user_turn_id"]
+        need(turn not in _used_turns(events, used_turn_ids), "Approval user turn was already consumed")
+        return
     content = record.get("user_authorization")
     need(text(content), "Approval must contain the verified user message")
     need(

@@ -52,6 +52,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
 from pathology_evidence import DEFAULT_REGISTRY, digest, filehash, need, read, receipt, text, write_new
 from pathology_method_gate import verify_result
 from pathology_plan import require_task_intake
+from pathology_routes import require_method_route
 from pathology_memory import safe, verify_receipt
 from pathology_worker_receipt import CURRENT_REVISION
 from pathology_setup import task_intake
@@ -72,6 +73,27 @@ def reject_leaks(value):
     normalized = re.sub(r"[\s-]+", "_", json.dumps(value, ensure_ascii=False).casefold())
     need(not any(marker in normalized for marker in MARKERS),
          "Blocked benchmark input containing a restricted evaluation marker")
+
+
+def reject_reuse(value):
+    """Reject relabeling an older run's outputs as a fresh benchmark replicate."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            normalized = re.sub(r"[^a-z0-9]", "", str(key).casefold())
+            need(
+                "reuse" not in normalized and "recycl" not in normalized
+                and "copiedfrom" not in normalized and "inheritedfrom" not in normalized
+                and normalized not in {
+                    "reusedfrom", "reusenote", "reused", "copyfrom", "copiedfrom",
+                    "inheritedfrom", "previousrun", "sourcerun", "priorrun", "recycledfrom",
+                },
+                "Benchmark outputs cannot be reused from another run",
+            )
+            reject_reuse(item)
+    elif isinstance(value, list):
+        for item in value:
+            reject_reuse(item)
+    return value
 
 
 def selection(status=None):
@@ -156,6 +178,9 @@ def method_for(study, run, method_run):
     request = read(receipt(method_run, method["task_intake"]))
     need(request == plan["request"], "Benchmark intake changed")
     need(method.get("harness_revision") == CURRENT_REVISION, "Freeze the method with the current harness")
+    need(isinstance(method.get("method_route"), dict), "Benchmark method run needs its verified method route")
+    require_method_route(method_run, method, new_plan=True)
+    reject_reuse(frozen)
     require_task_intake(method, method_run)
     for key in ("inference_adapter", "inference_model", "task_intake"):
         reject_leaks(method[key])
@@ -284,6 +309,7 @@ def predict(root, run, assets, method_run, prediction, worker_ref, *, status=Non
     seal = {"run": run, "design_sha256": study["sha256"], "response_ids": [],
             "views": [], "worker_result": proof, "method_run": str(method_run.resolve()),
             "worker": worker_ref, "worker_prediction": prediction}
+    reject_reuse(seal)
     try:
         views = []
         remaining = set(plan["views"])
@@ -322,8 +348,11 @@ def predict(root, run, assets, method_run, prediction, worker_ref, *, status=Non
             seal.update(status="complete", prediction={"path": path.name, "sha256": filehash(path)})
             break
     except Exception as exc:
-        write_new(directory / "sealed.json", {**seal, "status": "failed", "failure": type(exc).__name__})
+        failed = {**seal, "status": "failed", "failure": type(exc).__name__}
+        reject_reuse(failed)
+        write_new(directory / "sealed.json", failed)
         raise
+    reject_reuse(seal)
     write_new(directory / "sealed.json", seal)
     return seal
 
@@ -333,11 +362,13 @@ def audit(root, registry=DEFAULT_REGISTRY):
     seals = {}
     response_ids = set()
     trial_ids = set()
+    method_runs = set()
     complete = 0
     for run in study["plan"]["runs"]:
         directory = root / run
         path = directory / "sealed.json"
         seal = read(path)
+        reject_reuse(seal)
         need(seal["run"] == run and seal["design_sha256"] == study["sha256"]
              and seal["status"] in ("failed", "complete"), "Invalid replicate seal")
         for response in seal["response_ids"]:
@@ -354,7 +385,9 @@ def audit(root, registry=DEFAULT_REGISTRY):
                  and len(seal["response_ids"]) == len(views) - len(initial) + 1,
                  "Invalid sealed view sequence")
             receipt(directory, seal["prediction"])
-            method_run = Path(seal["method_run"])
+            method_run = Path(seal["method_run"]).resolve()
+            need(str(method_run) not in method_runs, "Reused method run across benchmark replicates")
+            method_runs.add(str(method_run))
             frozen = method_for(study, run, method_run)
             proof = verify_result(method_run, seal["worker_prediction"], seal["worker"], registry)
             need(proof["trial_id"] not in trial_ids, "Reused model trial across benchmark replicates")
@@ -418,8 +451,10 @@ def main():
             need(args.run in study["plan"]["runs"], "Unknown run")
             directory = args.root / args.run
             directory.mkdir(mode=0o700)
-            write_new(directory / "sealed.json", {"run": args.run, "design_sha256": study["sha256"],
-                      "status": "failed", "failure": args.reason, "response_ids": []})
+            failed = {"run": args.run, "design_sha256": study["sha256"],
+                      "status": "failed", "failure": args.reason, "response_ids": []}
+            reject_reuse(failed)
+            write_new(directory / "sealed.json", failed)
         else:
             snapshot = audit(args.root, args.registry)
             if args.command == "release-reference":

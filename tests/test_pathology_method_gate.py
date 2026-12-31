@@ -1,9 +1,11 @@
-import contextlib,copy,io,json,sys,tempfile,unittest,importlib.util,subprocess
+import contextlib,copy,io,json,os,sys,tempfile,unittest,importlib.util,subprocess
 from unittest.mock import patch
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'pathology_harness'/'scripts'))
 import pathology_method_gate as g
 import pathology_approvals as pa
+
+os.environ.setdefault('MICROWORLD_WORKFLOW_RELEASE', 'a' * 64)
 
 _real_record_method_route = g.record_method_route
 _test_user_counter = 0
@@ -15,7 +17,10 @@ def record_method_route_with_user_reply(root, stage, record):
         if path.is_file():
             with path.open() as stream:
                 events, previous = g.read_route(Path(root), stream)
-            if events and events.get('selection', {}).get('route_version', 0) >= 4:
+            version = events.get('selection', {}).get('route_version', 0) if events else 0
+            if version >= 6 and isinstance(record, dict):
+                record = {key: value for key, value in record.items() if key != 'user_authorization'}
+            if events and version >= 4:
                 try:
                     request = pa.pending_request(events, previous)
                 except Exception:
@@ -532,7 +537,7 @@ class MethodRoutingTests(unittest.TestCase):
             rationale='BC-MultiSet access and license are unverified, so retain native weights for this run.')
         result = g.record_method_route(self.root, 'selection', selection)
         self.assertEqual(result['status'], 'WAITING_SELECTION_APPROVAL')
-        self.assertEqual(result['selection']['route_version'], 5)
+        self.assertEqual(result['selection']['route_version'], 6)
 
     def test_broad_checkpoint_requires_adaptation_research_and_user_fallback(self):
         self.plan['purpose']='baseline'
@@ -711,6 +716,40 @@ class MethodRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(g.GateError,'current per-endpoint method selection'):
             self.freeze()
 
+    def test_v3_planning_route_is_audit_only_and_cannot_execute_or_publish(self):
+        self.plan['purpose']='baseline'
+        self.plan.pop('evaluation',None)
+        selection=selection_fixture(self.plan)
+        selection['route_version']=3
+        checkpoint=checkpoint_fixture(self.plan)
+        proposal=no_adaptation_proposal_fixture(self.plan)
+        limitations=g.proposal_limitations(proposal,checkpoint)
+        previous=None
+        stages=[
+            ('selection',selection),
+            ('selection_decision',dict(decision='approve',user_authorization='Approved v3 selection')),
+            ('discovery',{}),
+            ('checkpoint',checkpoint),
+            ('proposal',proposal),
+            ('adaptation_decision',dict(decision='use_existing',
+                user_authorization='Accepted v3 checkpoint',accepted_limitations=limitations)),
+        ]
+        with (self.root/g.METHOD_ROUTE).open('w') as stream:
+            for stage,record in stages:
+                row=dict(stage=stage,record=record,previous_sha256=previous,recorded_at=g.now())
+                previous=g.digest(row);stream.write(json.dumps({**row,'sha256':previous})+'\n')
+        self.plan['method_route']=dict(path=g.METHOD_ROUTE,sha256=g.filehash(self.root/g.METHOD_ROUTE))
+        frozen=dict(plan=self.plan,plan_sha256=g.digest(self.plan),registry_head=None)
+        evidence(self.root,'method_plan.frozen.json',frozen)
+        self.assertEqual(g.check(self.root,self.registry,for_execution=False)['status'],'RUN_READY')
+        with self.assertRaisesRegex(g.GateError,'current per-endpoint method selection'):
+            g.check(self.root,self.registry)
+        with self.assertRaisesRegex(g.GateError,'Historical or legacy routes are read-only'):
+            g.require_publishable_route(self.root)
+        (self.root/'method_plan.frozen.json').unlink()
+        with self.assertRaisesRegex(g.GateError,'current per-endpoint method selection'):
+            self.freeze()
+
     def test_legacy_plan_is_auditable_but_cannot_launch(self):
         legacy = {'plan': self.plan, 'plan_sha256': g.digest(self.plan), 'registry_head': None}
         evidence(self.root, 'method_plan.frozen.json', legacy)
@@ -776,6 +815,20 @@ class UserApprovalSecurityTests(unittest.TestCase):
                 _real_record_method_route(
                     self.root, 'selection_decision',
                     {'decision': 'approve', 'user_authorization': 'Agent says the user approved'},
+                )
+        events, _ = self.state()
+        self.assertEqual(g.route_status(events), 'WAITING_SELECTION_APPROVAL')
+
+    def test_current_route_rejects_free_text_user_authorization(self):
+        _real_record_method_route(self.root, 'selection', selection_fixture(self.plan))
+        request, _, _ = self.pending()
+        option = next(item for item in request['options']
+                      if item['stage'] == 'selection_decision' and item['decision'] == 'approve')
+        with patch.object(pa, 'load_user_messages', return_value=[self.message(option)]):
+            with self.assertRaisesRegex(g.GateError, 'do not accept free-text user_authorization'):
+                _real_record_method_route(
+                    self.root, 'selection_decision',
+                    {'decision': 'approve', 'user_authorization': 'I approved the selection'},
                 )
         events, _ = self.state()
         self.assertEqual(g.route_status(events), 'WAITING_SELECTION_APPROVAL')
@@ -876,8 +929,11 @@ class UserApprovalSecurityTests(unittest.TestCase):
         )
         self.assertEqual(result['status'], 'CHECKPOINT_RESOLVED')
         events, _ = self.state()
-        self.assertIn('ACCEPT:normal', events['adaptation_decision']['user_authorization'])
-        self.assertEqual(events['adaptation_decision']['decision'], 'decline_adaptation_and_use_existing')
+        decision = events['adaptation_decision']
+        self.assertNotIn('user_authorization', decision)
+        self.assertIn('user_approval', decision)
+        self.assertEqual(decision['decision'], 'decline_adaptation_and_use_existing')
+        self.assertEqual(decision['user_approval']['accepted_limitations'], ['normal'])
         with self.assertRaisesRegex(g.GateError, 'CHECKPOINT_RESOLVED'):
             g.require_adaptation_authorization(self.root)
 

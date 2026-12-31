@@ -33,8 +33,10 @@ from pathology_checkpoints import (
 )
 
 METHOD_ROUTE = "method_route.jsonl"
-ROUTE_VERSION = 5
-STRUCTURED_ROUTE_VERSIONS = (2, 3, 4, 5)
+ROUTE_VERSION = 6
+STRUCTURED_ROUTE_VERSIONS = (2, 3, 4, 5, 6)
+LEGACY_ROUTE_VERSIONS = tuple(version for version in STRUCTURED_ROUTE_VERSIONS if version < ROUTE_VERSION)
+WORKFLOW_RELEASE_ENV = "MICROWORLD_WORKFLOW_RELEASE"
 
 
 def route_version(events):
@@ -187,7 +189,7 @@ def route_status(events):
         return route_status_v2(events)
     if version == 3:
         return route_status_v3(events)
-    if version in (4, 5):
+    if version in (4, 5, 6):
         return route_status_v4(events)
     return route_status_legacy(events)
 
@@ -201,7 +203,7 @@ def expected_route_stage(events):
         "WAITING_USER": "approval",
     }
     version = route_version(events)
-    if version in (3, 4, 5):
+    if version in (3, 4, 5, 6):
         return {
             **base,
             "WAITING_SELECTION_APPROVAL": "selection_decision",
@@ -221,6 +223,20 @@ def expected_route_stage(events):
             "WAITING_ADAPTED_CHECKPOINT_DECISION": "adapted_decision",
         }.get(route_status(events))
     return base.get(route_status(events))
+
+
+def _require_decision_authorization(record, version, stage):
+    if version is not None and version >= 6:
+        need(
+            "user_authorization" not in record,
+            "Current routes do not accept free-text user_authorization; only verified user_approval is valid",
+        )
+        need(
+            isinstance(record.get("user_approval"), dict),
+            "Route decision requires verified user_approval evidence",
+        )
+        return
+    route_fields(record, ("user_authorization",))
 
 
 def validate_route_event(root, events, stage, record, route_head=None, used_turn_ids=None):
@@ -260,7 +276,7 @@ def validate_route_event(root, events, stage, record, route_head=None, used_turn
                 isinstance(pair, list) and len(pair) == 2 and all(number(v) and v > 0 for v in pair),
                 f"Method route {field} needs a positive X/Y pair",
             )
-        if record.get("route_version") in (3, 4, ROUTE_VERSION):
+        if record.get("route_version") in (3, 4, 5, ROUTE_VERSION):
             route_fields(
                 record, ("target_organ", "target_stain", "starting_weights", "task_head", "adaptation_route")
             )
@@ -287,10 +303,22 @@ def validate_route_event(root, events, stage, record, route_head=None, used_turn
                         record["target_" + key].strip().casefold() == value.strip().casefold(),
                         f"Selected target {key} differs from the task intake",
                     )
-            if record.get("route_version") == ROUTE_VERSION:
+            if record.get("route_version") in (5, ROUTE_VERSION):
                 validate_data_catalog_review(record, request)
+        if record.get("route_version") == ROUTE_VERSION:
+            need(
+                isinstance(record.get("workflow_release"), str)
+                and SHA256_RE.fullmatch(record["workflow_release"]),
+                "Current method routes require a verified workflow_release SHA-256",
+            )
+        elif "workflow_release" in record:
+            need(
+                isinstance(record["workflow_release"], str)
+                and SHA256_RE.fullmatch(record["workflow_release"]),
+                "Method route workflow_release must be a verified release SHA-256",
+            )
     if stage == "selection_decision":
-        route_fields(record, ("user_authorization",))
+        _require_decision_authorization(record, version, stage)
         need(record.get("decision") in ("approve", "stop"), "Approve or stop the selected method")
     if stage == "checkpoint":
         status = record.get("status")
@@ -318,7 +346,7 @@ def validate_route_event(root, events, stage, record, route_head=None, used_turn
         if current_route(events) and status != "not_required":
             validate_current_checkpoint(record, events["selection"])
     if stage == "checkpoint_decision":
-        route_fields(record, ("user_authorization",))
+        _require_decision_authorization(record, version, stage)
         need(
             record.get("decision") in ("use_existing", "research", "stop"),
             "Choose existing checkpoint, research or stop",
@@ -339,7 +367,7 @@ def validate_route_event(root, events, stage, record, route_head=None, used_turn
             need(record.get("outcome") in allowed, "Declare the adaptation research outcome")
             validate_current_proposal(record, events)
     if stage == "approval":
-        route_fields(record, ("user_authorization",))
+        _require_decision_authorization(record, version, stage)
         if current_route(events):
             need(
                 events["proposal"].get("outcome") == "viable",
@@ -347,7 +375,7 @@ def validate_route_event(root, events, stage, record, route_head=None, used_turn
             )
             accept_limitations(record, proposal_limitations(events["proposal"], events["checkpoint"]))
     if stage == "adaptation_decision":
-        route_fields(record, ("user_authorization",))
+        _require_decision_authorization(record, version, stage)
         allowed = ["use_existing", "keep_searching", "stop"]
         if route_version(events) >= 4:
             allowed.append("decline_adaptation_and_use_existing")
@@ -436,7 +464,7 @@ def validate_route_event(root, events, stage, record, route_head=None, used_turn
             if events["proposal"]["endpoint_plan"][endpoint]["strategy"] == "unsupported":
                 need(not usable_endpoint(item), f"Fitting cannot expand the approved scope to {endpoint}")
     if stage == "adapted_decision":
-        route_fields(record, ("user_authorization",))
+        _require_decision_authorization(record, version, stage)
         need(record.get("decision") in ("use_adapted", "stop"), "Accept or stop the adapted checkpoint")
         if record["decision"] == "use_adapted":
             need(
@@ -501,6 +529,17 @@ def record_method_route(root, stage, record):
     if stage == "selection":
         need(isinstance(record, dict), "Method selection must be an object")
         need(text(record.get("model")), "Method route needs model")
+        release = os.environ.get(WORKFLOW_RELEASE_ENV)
+        need(
+            isinstance(release, str) and SHA256_RE.fullmatch(release),
+            "Selecting a new method requires the verified server workflow release hash",
+        )
+        if "workflow_release" in record:
+            need(
+                record["workflow_release"] == release,
+                "Selection workflow_release differs from the verified server release",
+            )
+        record = {**record, "workflow_release": release}
         record = {
             **record,
             "route_version": ROUTE_VERSION,
@@ -636,7 +675,37 @@ def require_adaptation_authorization(root):
     return {"status": status, "method_id": events["proposal"]["method_id"]}
 
 
-def require_method_route(root, plan, *, new_plan=False):
+def require_publishable_route(root):
+    """Require a current route with verified user approvals before publication."""
+    root = Path(root).resolve()
+    frozen = read(root / "method_plan.frozen.json")
+    plan = frozen.get("plan") if isinstance(frozen, dict) else None
+    need(isinstance(plan, dict), "Cannot verify the frozen method plan for publication")
+    route = plan.get("method_route")
+    need(
+        isinstance(route, dict) and route.get("path") == METHOD_ROUTE,
+        "Publication requires an independently selected method route",
+    )
+    with receipt(root, route).open(encoding="utf-8") as stream:
+        events, _ = read_route(root, stream)
+    need(
+        latest_route(events),
+        "Historical or legacy routes are read-only and cannot publish; require the current route",
+    )
+    status = route_status(events)
+    need(
+        status in ("CHECKPOINT_RESOLVED", "ADAPTED_CHECKPOINT_RESOLVED"),
+        f"Method route is {status} and cannot publish",
+    )
+    need(
+        isinstance(events["selection"].get("workflow_release"), str),
+        "Publication requires a method route bound to a verified workflow release",
+    )
+    require_method_route(root, plan, new_plan=True)
+    return {"status": status, "method_route": route}
+
+
+def require_method_route(root, plan, *, new_plan=False, for_execution=True):
     route = plan.get("method_route")
     need(
         isinstance(route, dict) and route.get("path") == METHOD_ROUTE,
@@ -644,10 +713,10 @@ def require_method_route(root, plan, *, new_plan=False):
     )
     with receipt(root, route).open(encoding="utf-8") as stream:
         events, _ = read_route(root, stream)
-    if new_plan:
+    if for_execution or new_plan:
         need(
             latest_route(events),
-            "New method plans require the current per-endpoint method selection and user decisions",
+            "New method plans and execution require the current per-endpoint method selection and user decisions",
         )
     status = route_status(events)
     resolved = (
@@ -657,6 +726,16 @@ def require_method_route(root, plan, *, new_plan=False):
     )
     need(status in resolved, f"Method route is {status}")
     selected = events["selection"]
+    if latest_route(events):
+        need(
+            isinstance(selected.get("workflow_release"), str)
+            and SHA256_RE.fullmatch(selected["workflow_release"]),
+            "Current method plans require the verified workflow release recorded at selection",
+        )
+        need(
+            plan.get("workflow_release") == selected["workflow_release"],
+            "Plan workflow_release differs from the verified selection release",
+        )
     if new_plan or "harness_revision" in plan:
         need("catalog_models" in selected, "New plans require a catalog-bound model selection")
         if "model" in plan:

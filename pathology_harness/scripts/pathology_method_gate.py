@@ -40,6 +40,7 @@ from pathology_routes import (
     record_method_route,
     require_adaptation_authorization,
     require_method_route,
+    require_publishable_route,
     route_status,
 )
 from pathology_worker_receipt import verify_worker_receipt
@@ -354,6 +355,7 @@ def main(argv=None):
             if a.command == "publish":
                 from pathology_intake import verify_run
 
+                require_publishable_route(a.run_dir)
                 need(verify_run(a.run_dir) == 0, "Result provenance could not be verified")
                 ref = read(a.run_dir / "publication_artifacts.json").get(a.artifact)
                 source = receipt(a.run_dir, ref)

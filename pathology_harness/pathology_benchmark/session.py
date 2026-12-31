@@ -21,8 +21,10 @@ sys.path.insert(0, str(TOOLS_DIR.parent))
 if not __package__:
     sys.path.insert(0, str(TOOLS_DIR))
 
-from pathology_method_gate import (DEFAULT_REGISTRY, digest, filehash, need, read,
-                                   receipt, require_task_intake, text, verify_result, write_new)
+from pathology_method_gate import (DEFAULT_REGISTRY, METHOD_ROUTE, digest, filehash, need, read,
+                                   receipt, require_method_route, require_task_intake, text,
+                                   verify_result, write_new)
+from pathology_worker_receipt import CURRENT_REVISION
 from pathology_benchmark.packet import CODEX_PACKET, packet_for
 
 DESIGN = "benchmark.frozen.json"
@@ -109,7 +111,10 @@ def init(root, plan):
 
 def design(root):
     frozen = read(root / DESIGN)
-    need(digest(frozen["plan"]) == frozen["sha256"], "Frozen benchmark changed")
+    need(isinstance(frozen, dict) and isinstance(frozen.get("plan"), dict)
+         and text(frozen.get("launcher_sha256")),
+         "Frozen benchmark design is missing its launcher binding")
+    need(digest(frozen["plan"]) == frozen.get("sha256"), "Frozen benchmark changed")
     need(frozen["launcher_sha256"] == filehash(__file__), "Benchmark launcher changed after freeze")
     if "agent_only_packet" in frozen["plan"] or frozen["plan"].get("transport") == CODEX_PACKET:
         need(frozen["packet_launcher_sha256"] == filehash(Path(__file__).with_name("packet.py")),
@@ -123,13 +128,56 @@ def run_directory(root, run):
     return root / run
 
 
+_REUSE_KEYS = (
+    "reused_from", "reuse_note", "reused", "copy_from", "copied_from", "inherited_from",
+    "previous_run", "source_run", "prior_run", "recycled_from",
+)
+
+
+def reject_reuse(value):
+    """Reject any attempt to relabel an older run output as a fresh session."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            normalized = re.sub(r"[^a-z0-9]", "", str(key).casefold())
+            need(
+                normalized not in {re.sub(r"[^a-z0-9]", "", name) for name in _REUSE_KEYS}
+                and "reuse" not in normalized and "recycl" not in normalized
+                and "copiedfrom" not in normalized and "inheritedfrom" not in normalized,
+                "Benchmark outputs cannot be reused from another run",
+            )
+            reject_reuse(item)
+    elif isinstance(value, list):
+        for item in value:
+            reject_reuse(item)
+    return value
+
+
+def require_benchmark_route(method_run, method):
+    """Bind a benchmark method run to a current route with verified user approvals."""
+    need(
+        method.get("harness_revision") == CURRENT_REVISION,
+        "Freeze the method with the current harness",
+    )
+    need(isinstance(method.get("method_route"), dict), "Benchmark method run needs its verified method route")
+    require_method_route(Path(method_run), method, new_plan=True)
+    return method["method_route"]
+
+
 def read_seal(root, run):
     directory = run_directory(root, run)
     value = read(directory / SEAL)
+    need(isinstance(value, dict), "Prediction seal must be an object")
+    reject_reuse(value)
     plan, sha = design(root)
-    need(value["design_sha256"] == sha and value["run"] == run and value["arm"] == plan["runs"][run]["arm"],
+    need(value.get("design_sha256") == sha and value.get("run") == run
+         and value.get("arm") == plan["runs"][run]["arm"],
          "Prediction seal belongs to a different benchmark run")
     need(value.get("status") in ("complete", "failed"), "Prediction session remains open")
+    if run in plan["runs"] and plan["runs"][run]["arm"] in MODEL_ONLY_ARMS and value["status"] == "complete":
+        need(text(value.get("method_run")) and isinstance(value.get("worker_result"), dict),
+             "Model-Only prediction seal must bind its verified method run")
+        need(value["worker_result"].get("status") == "INFERENCE_BOUND",
+             "Model-Only prediction seal lacks verified worker evidence")
     if value["status"] == "complete":
         receipt(directory, value.get("prediction"))
     return value
@@ -138,8 +186,10 @@ def read_seal(root, run):
 def seal(root, run, status, **fields):
     plan, sha = design(root)
     directory = run_directory(root, run)
-    write_new(directory / SEAL, {"run": run, "arm": plan["runs"][run]["arm"],
-                                 "design_sha256": sha, "status": status, **fields})
+    value = {"run": run, "arm": plan["runs"][run]["arm"],
+             "design_sha256": sha, "status": status, **fields}
+    reject_reuse(value)
+    write_new(directory / SEAL, value)
 
 
 def seal_plain(root, run, method_run, prediction, worker, registry):
@@ -149,9 +199,12 @@ def seal_plain(root, run, method_run, prediction, worker, registry):
     need(plan["runs"][run]["arm"] in MODEL_ONLY_ARMS, "This run is not a Model-Only run")
     frozen = read(method_run / "method_plan.frozen.json")
     method = frozen["plan"]
+    need(method.get("harness_revision") == CURRENT_REVISION,
+         "Freeze the method with the current harness")
     need(method.get("benchmark_session") == {"design_sha256": sha, "run": run}
          and method["source_digest"] == plan["source_digest"] and method["query"] == plan["query"],
          "Model-Only inference must be frozen for this benchmark run and query")
+    require_benchmark_route(method_run, method)
     proof = verify_result(method_run, prediction, worker, registry)
     routed = require_task_intake(method, method_run)
     if routed["region_proposal_required"]:
@@ -314,7 +367,7 @@ def predict(root, run, assets, send=None):
                 need(isinstance(prediction, dict), "Prediction must be a JSON object")
                 write_new(directory / "prediction.json", prediction)
                 seal(root, run, "complete", prediction=ref(directory, directory / "prediction.json"),
-                     response_ids=call_ids, views=reads)
+                     response_ids=call_ids, views=reads, transport=transport)
                 return
             namespace = VIEW_NAMESPACE if transport == CHATGPT else None
             need(len(calls) == 1 and tools and calls[0]["name"] == "get_view"
@@ -332,7 +385,8 @@ def predict(root, run, assets, send=None):
                            "output": f"Retained view {key} is attached in the next message."})
             inputs.append({"role": "user", "content": view(assets, plan, key)})
     except Exception as exc:
-        seal(root, run, "failed", failure=type(exc).__name__, response_ids=call_ids, views=reads)
+        seal(root, run, "failed", failure=type(exc).__name__, response_ids=call_ids, views=reads,
+             transport=transport)
         raise
 
 
@@ -365,6 +419,76 @@ def verify_full_regions(plan, seals, registry):
              "Full Harness used a different Model-Only baseline")
 
 
+def _verify_seal_session(plan, run, entry):
+    arm = plan["runs"][run]["arm"]
+    if arm in MODEL_ONLY_ARMS:
+        return
+    expected_transport = plan.get("transport", API_KEY)
+    pocket = packet_for(plan, arm)
+    manual = pocket is not None and "images" in pocket
+    if manual:
+        initial = pocket["initial_views"]
+        allowed_views = pocket["images"].keys()
+        budget = pocket["additional_view_budget"]
+    else:
+        initial = plan["initial_views"]
+        allowed_views = plan["views"].keys()
+        budget = plan["additional_view_budget"]
+    response_ids = entry.get("response_ids")
+    need(isinstance(response_ids, list) and response_ids
+         and all(text(item) for item in response_ids) and len(response_ids) == len(set(response_ids)),
+         "Prediction session lacks unique completed response IDs")
+    views = entry.get("views")
+    need(isinstance(views, list) and views[:len(initial)] == initial
+         and len(views) == len(set(views)) and set(views) <= allowed_views
+         and len(views) - len(initial) <= budget
+         and len(response_ids) == len(views) - len(initial) + 1,
+         "Invalid sealed view sequence")
+    if expected_transport == CHATGPT:
+        need(entry.get("transport") == CHATGPT, "Prediction was not sealed by the ChatGPT session")
+    elif expected_transport == CODEX_PACKET:
+        need(entry.get("transport") == CODEX_PACKET, "Prediction was not sealed by the Codex packet runner")
+    elif entry.get("transport") is not None:
+        need(entry.get("transport") == expected_transport,
+             "Prediction session transport differs from the frozen design")
+
+
+def _method_for(study, run, method_run):
+    plan = study["plan"]
+    need(run in plan["runs"], "Unknown run")
+    frozen = read(method_run / "method_plan.frozen.json")
+    method = frozen.get("plan")
+    need(isinstance(method, dict), "Method plan must be an object")
+    need(method.get("benchmark_session") == {"design_sha256": study["sha256"], "run": run},
+         "Method is not bound to this replicate")
+    need(method.get("query") == plan.get("query") and method.get("source_digest") == plan.get("source_digest"),
+         "Method plan belongs to a different benchmark query or source")
+    require_benchmark_route(method_run, method)
+    return method
+
+
+def _verify_model_only_seal(root, plan, sha, run, entry, registry):
+    need(text(entry.get("method_run")), "Model-Only prediction seal lacks its method run")
+    method_run = Path(entry["method_run"]).resolve()
+    method = _method_for({"plan": plan, "sha256": sha}, run, method_run)
+    proof = entry.get("worker_result")
+    need(isinstance(proof, dict) and proof.get("status") == "INFERENCE_BOUND",
+         "Model-Only prediction lacks verified worker evidence")
+    need(entry.get("arm") == plan["runs"][run]["arm"], "Model-Only seal arm mismatch")
+    frozen = read(method_run / "method_plan.frozen.json")
+    plan_sha = frozen.get("plan_sha256")
+    need(text(plan_sha) and proof.get("plan_sha256") == plan_sha,
+         "Model-Only worker evidence belongs to a different frozen method plan")
+    need(isinstance(proof.get("result_sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", proof["result_sha256"]),
+         "Model-Only worker evidence lacks its verified result hash")
+    return {
+        "method_run": str(method_run),
+        "method_route_sha256": method["method_route"]["sha256"],
+        "plan_sha256": plan_sha,
+        "result_sha256": proof["result_sha256"],
+    }
+
+
 def verify_study_snapshot(root, plan, sha, registry):
     """Build the audit record for an explicitly requested sealed study."""
     seals = {run: read_seal(root, run) for run in plan["runs"]}
@@ -372,19 +496,36 @@ def verify_study_snapshot(root, plan, sha, registry):
     need(completed, "A sealed-study audit needs at least one completed prediction")
     response_ids = [response for entry in seals.values() for response in entry.get("response_ids", [])]
     need(len(response_ids) == len(set(response_ids)), "Prediction sessions reused a model response")
-    for entry in completed:
-        if packet_for(plan, entry["arm"]) is None:
+    method_runs = []
+    bindings = {}
+    for run, entry in seals.items():
+        if entry["status"] != "complete":
             continue
-        need(entry.get("transport") == CODEX_PACKET, "Prediction was not sealed by the Codex packet runner")
-        if entry["arm"] == "full":
-            paired = paired_run_id(plan["runs"][entry["run"]])
+        spec = plan["runs"][run]
+        _verify_seal_session(plan, run, entry)
+        if spec["arm"] in MODEL_ONLY_ARMS:
+            method_run = str(Path(entry["method_run"]).resolve())
+            need(method_run not in method_runs, "Benchmark replicated a method run across runs")
+            method_runs.append(method_run)
+            bindings[run] = _verify_model_only_seal(root, plan, sha, run, entry, registry)
+        if spec["arm"] == "full":
+            paired = paired_run_id(spec)
+            need(paired in seals, "Full Harness run lacks its paired Model-Only replicate")
             baseline = seals[paired]
             need(entry.get("paired_plain") == paired and baseline["status"] == "complete"
                  and entry.get("paired_plain_sha256") == baseline["prediction"]["sha256"]
                  and entry.get("paired_plain_seal_sha256") == filehash(root / paired / SEAL),
-                 "Full Harness Codex review does not bind its verified paired Model-Only prediction")
+                 "Full Harness review does not bind its verified paired Model-Only prediction")
+        packet = packet_for(plan, spec["arm"])
+        if packet is None:
+            continue
+        need(entry.get("transport") == CODEX_PACKET, "Prediction was not sealed by the Codex packet runner")
     verify_full_regions(plan, seals, registry)
-    return {"design_sha256": sha, "runs": {run: filehash(root / run / SEAL) for run in seals}}
+    return {
+        "design_sha256": sha,
+        "runs": {run: filehash(root / run / SEAL) for run in seals},
+        "method_runs": bindings,
+    }
 
 
 def release_reference(root, reference, destination, registry=DEFAULT_REGISTRY, *, verify_sealed_study=False):

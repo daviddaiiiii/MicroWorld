@@ -132,12 +132,18 @@ class BenchmarkSessionTests(unittest.TestCase):
             method = self.base / run
             method.mkdir()
             plan = {"query": self.plan["query"], "source_digest": "test-slide",
+                    "harness_revision": benchmark.CURRENT_REVISION,
+                    "method_route": {"path": "method_route.jsonl", "sha256": "a" * 64},
                     "benchmark_session": {"design_sha256": digest(self.plan), "run": run}}
-            write_new(method / "method_plan.frozen.json", {"plan": plan})
+            write_new(method / "method_plan.frozen.json",
+                      {"plan": plan, "plan_sha256": digest(plan)})
             path = method / "prediction.json"
             write_new(path, {"worker-prediction": run})
             with (
-                patch.object(benchmark, "verify_result", return_value={"status": "INFERENCE_BOUND"}),
+                patch.object(benchmark, "require_benchmark_route", return_value=plan["method_route"]),
+                patch.object(benchmark, "verify_result", return_value={
+                    "status": "INFERENCE_BOUND", "plan_sha256": digest(plan),
+                    "result_sha256": benchmark.filehash(path)}),
                 patch.object(benchmark, "require_task_intake", return_value={"region_proposal_required": False}),
             ):
                 benchmark.seal_plain(self.root, run, method, benchmark.ref(method, path), {}, None)
@@ -273,6 +279,78 @@ class BenchmarkSessionTests(unittest.TestCase):
             review.write_text('{"benchmark_review_sha256":"isolated review"}')
             benchmark.verify_full_regions(self.plan, seals, None)
             verify.assert_called_once_with(method_run, {}, None, "full")
+
+    def test_reused_old_outputs_are_rejected(self):
+        benchmark.init(self.root, self.plan)
+        directory = self.root / "agent-1"
+        directory.mkdir()
+        write_new(directory / benchmark.SEAL, {
+            "run": "agent-1", "arm": "agent_only", "design_sha256": digest(self.plan),
+            "status": "failed", "reused_from": "older-run",
+        })
+        with self.assertRaisesRegex(GateError, "cannot be reused"):
+            benchmark.read_seal(self.root, "agent-1")
+
+    def test_cross_study_model_only_binding_is_rejected(self):
+        method = self.base / "method"
+        method.mkdir()
+        plan = {
+            "query": self.plan["query"], "source_digest": self.plan["source_digest"],
+            "harness_revision": benchmark.CURRENT_REVISION,
+            "method_route": {"path": "method_route.jsonl", "sha256": "a" * 64},
+            "benchmark_session": {"design_sha256": "different-study", "run": "agent-1"},
+        }
+        write_new(method / "method_plan.frozen.json", {"plan": plan, "plan_sha256": digest(plan)})
+        with self.assertRaisesRegex(GateError, "not bound to this replicate"):
+            benchmark._method_for({"plan": self.plan, "sha256": digest(self.plan)}, "agent-1", method)
+
+    def test_benchmark_method_needs_current_harness_and_verified_route(self):
+        with self.assertRaisesRegex(GateError, "current harness"):
+            benchmark.require_benchmark_route(self.base, {"harness_revision": 1})
+        with self.assertRaisesRegex(GateError, "verified method route"):
+            benchmark.require_benchmark_route(
+                self.base, {"harness_revision": benchmark.CURRENT_REVISION})
+
+    def test_model_only_worker_evidence_must_match_frozen_plan(self):
+        method = self.base / "method"
+        method.mkdir()
+        frozen_plan = {"benchmark_session": {"design_sha256": digest(self.plan), "run": "agent-1"}}
+        write_new(method / "method_plan.frozen.json",
+                  {"plan": frozen_plan, "plan_sha256": "expected-plan"})
+        entry = {
+            "arm": "agent_only", "method_run": str(method),
+            "worker_result": {"status": "INFERENCE_BOUND", "plan_sha256": "other-plan",
+                              "result_sha256": "a" * 64},
+        }
+        with patch.object(benchmark, "_method_for", return_value=frozen_plan):
+            with self.assertRaisesRegex(GateError, "different frozen method plan"):
+                benchmark._verify_model_only_seal(
+                    self.root, self.plan, digest(self.plan), "agent-1", entry, None)
+
+    def test_sealed_session_transport_and_view_sequence_are_bound(self):
+        plan = {**self.plan, "runs": {"full-1": {"arm": "full"}}}
+        valid = {"response_ids": ["r1"], "views": ["overview"], "transport": benchmark.API_KEY}
+        benchmark._verify_seal_session(plan, "full-1", valid)
+        with self.assertRaisesRegex(GateError, "transport differs"):
+            benchmark._verify_seal_session(plan, "full-1", {**valid, "transport": benchmark.CHATGPT})
+        with self.assertRaisesRegex(GateError, "Invalid sealed view sequence"):
+            benchmark._verify_seal_session(plan, "full-1", {**valid, "views": ["detail"]})
+        with self.assertRaisesRegex(GateError, "Invalid sealed view sequence"):
+            benchmark._verify_seal_session(plan, "full-1", {**valid, "response_ids": ["r1", "r2"]})
+
+    def test_manual_packet_seal_uses_packet_navigation_not_plan_views(self):
+        plan = {
+            "runs": {"full-1": {"arm": "full"}},
+            "model": "test-model", "transport": "codex_packet",
+            "codex_packet": {
+                "images": {"overview": {}, "detail": {}},
+                "initial_views": ["overview"], "additional_view_budget": 1,
+            },
+        }
+        benchmark._verify_seal_session(
+            plan, "full-1",
+            {"response_ids": ["r1"], "views": ["overview"], "transport": "codex_packet"},
+        )
 
 
 if __name__ == "__main__":

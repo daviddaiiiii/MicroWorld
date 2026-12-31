@@ -1,9 +1,11 @@
 """Freeze a selected method and check its execution readiness against retained evidence."""
 
+import os
 from pathlib import Path
 
 from pathology_evidence import digest, filehash, history, need, now, number, read, receipt, text, write_new
-from pathology_routes import METHOD_ROUTE, require_method_route
+from pathology_routes import METHOD_ROUTE, WORKFLOW_RELEASE_ENV, require_method_route
+from pathology_setup import SHA256_RE
 from pathology_worker_receipt import CURRENT_REVISION, IMAGE_ID
 
 
@@ -53,7 +55,7 @@ def validate_plan(plan, root, rows, *, for_execution=False, new_plan=False):
     )
     receipt(root, scale.get("evidence"))
     if for_execution or plan.get("method_route") is not None:
-        require_method_route(root, plan, new_plan=new_plan)
+        require_method_route(root, plan, new_plan=new_plan, for_execution=for_execution)
     return relevant
 
 
@@ -67,6 +69,14 @@ def freeze(root, plan_path, registry):
         plan["method_route"] = {"path": METHOD_ROUTE, "sha256": filehash(route)}
     if isinstance(plan, dict):
         plan["harness_revision"] = CURRENT_REVISION
+    if isinstance(plan, dict):
+        release = os.environ.get(WORKFLOW_RELEASE_ENV)
+        need(isinstance(release, str) and SHA256_RE.fullmatch(release),
+             "Freezing a new method plan requires the verified server workflow release hash")
+        if "workflow_release" in plan:
+            need(plan["workflow_release"] == release,
+                 "Plan workflow_release differs from the verified server release")
+        plan["workflow_release"] = release
     if isinstance(plan, dict) and "worker_image" in plan:
         need(
             isinstance(plan["worker_image"], str) and IMAGE_ID.fullmatch(plan["worker_image"]),

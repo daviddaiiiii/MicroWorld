@@ -29,7 +29,8 @@ def release_files():
     harness = ROOT / 'pathology_harness'
     for pattern in ('scripts/pathology_*.py', 'skills.py', 'skills/*/SKILL.md', 'data_catalog/*.json',
                     'data_catalog/README.md', 'CURRENT_CASE.template.md', 'model_catalog.md',
-                    'virtual_scanning.md', 'microworld.md'):
+                    'virtual_scanning.md', 'microworld.md', 'pathology_benchmark/*.py',
+                    'pathology_benchmark/*.mjs'):
         names.update(str(path.relative_to(ROOT)) for path in harness.glob(pattern)
                      if path.is_file() and not path.is_symlink() and '.local.' not in path.name)
     names.update('virtual-viewer/' + name for name in (
@@ -172,6 +173,30 @@ else:raise RuntimeError('MicroWorld results service did not become ready')
     return json.loads(remote.execute(code, timeout=90))
 
 
+def verify_installed_release(remote, revision, hashes):
+    code = '''import hashlib,json
+from pathlib import Path
+release=Path(RELEASE)
+expected=HASHES
+verified=(release.is_dir() and release.name==REVISION and all(
+    (release/name).is_file() and hashlib.sha256((release/name).read_bytes()).hexdigest()==digest
+    for name,digest in expected.items()))
+print(json.dumps({'release':REVISION,'verified':bool(verified)}))
+'''.replace('RELEASE', repr(str(release_path(revision)))).replace('REVISION', repr(revision)).replace('HASHES', repr(hashes))
+    try:
+        result = json.loads(remote.execute(code, timeout=60))
+    except Exception as exc:
+        raise ValueError(
+            'No verified workflow release is installed on the server; run pathology_server.py install'
+        ) from exc
+    if not isinstance(result, dict) or result.get('verified') is not True:
+        raise ValueError(
+            'Installed workflow release is missing or does not match the local release; '
+            'run pathology_server.py install'
+        )
+    return result
+
+
 def command(remote, script, args, analysis=False, runtime=None):
     if script not in UTILITIES:
         raise ValueError('Select a tracked pathology workflow utility')
@@ -188,10 +213,11 @@ def command(remote, script, args, analysis=False, runtime=None):
     if runtime and (not (analysis or script.startswith('pathology_harness/')) or not Path(runtime).is_absolute()):
         raise ValueError('The optional analysis runtime must be a verified absolute Python executable on the server')
     root = Path(remote.workspace)
-    revision, _, _ = release_files()
+    revision, _, hashes = release_files()
+    verify_installed_release(remote, revision, hashes)
     release = root / release_path(revision)
     env = ['env', f'MICROWORLD_VIRTUAL_CONFIG={root}/runtime/viewer.local.json',
-           'PYTHONDONTWRITEBYTECODE=1']
+           f'MICROWORLD_WORKFLOW_RELEASE={revision}', 'PYTHONDONTWRITEBYTECODE=1']
     if analysis:
         env.append('CUDA_VISIBLE_DEVICES=' + remote.gpus[0])
     python = (runtime or remote.python) if analysis or script.startswith('pathology_harness/') else str(root / '.venvs/virtual-viewer/bin/python')
@@ -245,6 +271,11 @@ except Exception:
 print(json.dumps({'registered_analysis_runtime':runtime,'selected_microworld_runtime':selected,'worker_image':trial,'viewer_imports_passed':viewer,'workflow_verified':verified,'results_ready':results_ready}))
 '''.replace('RELEASE', repr(str(release_path(revision)))).replace('HASHES', repr(hashes))
     runtime = json.loads(remote.execute(code, timeout=120))
+    if runtime.get('workflow_verified') is not True:
+        raise ValueError(
+            'Installed workflow release is missing or does not match the local release; '
+            'run pathology_server.py install'
+        )
     allocated = [row for row in record['gpu_rows'] if row.split(',')[0].strip() in remote.gpus]
     return {**runtime, 'release': revision, 'allocated_gpu_rows': allocated, 'disk_free_gib': record['disk_free_gib'],
             'process_inventory_checked': record['process_inventory_checked'], 'tmux_checked': record['tmux_checked']}

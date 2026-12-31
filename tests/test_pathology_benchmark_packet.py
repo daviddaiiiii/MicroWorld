@@ -149,20 +149,31 @@ class FullCodexPacketTests(unittest.TestCase):
                      "codex_packet": {"codex_version": "codex-cli test", "codex_sha256": filehash(self.codex),
                                       "reasoning_effort": "high", "protected_paths": [str(self.reference)]}}
         benchmark.init(self.root, self.plan)
+        route_patch = patch.object(benchmark, "require_benchmark_route",
+                                   return_value={"path": "method_route.jsonl", "sha256": "a" * 64})
+        route_patch.start()
+        self.addCleanup(route_patch.stop)
 
     def seal_model_only(self, run):
         method = self.base / f"method-{run}"
         method.mkdir()
-        benchmark.write_new(method / "method_plan.frozen.json", {"plan": {"benchmark_session": {
+        plan = {"benchmark_session": {
             "design_sha256": benchmark.digest(self.plan), "run": run}, "query": self.plan["query"],
-            "source_digest": self.plan["source_digest"]}})
+            "source_digest": self.plan["source_digest"],
+            "harness_revision": benchmark.CURRENT_REVISION,
+            "method_route": {"path": "method_route.jsonl", "sha256": "a" * 64}}
+        benchmark.write_new(method / "method_plan.frozen.json",
+                            {"plan": plan, "plan_sha256": benchmark.digest(plan)})
         result = method / "result.json"
         benchmark.write_new(result, {"worker-prediction": run})
         prediction_ref = method / "prediction_ref.json"
         worker_ref = method / "worker_ref.json"
         benchmark.write_new(prediction_ref, benchmark.ref(method, result))
         benchmark.write_new(worker_ref, {})
-        with (patch.object(benchmark, "verify_result", return_value={"status": "INFERENCE_BOUND"}),
+        with (patch.object(benchmark, "require_benchmark_route", return_value=plan["method_route"]),
+              patch.object(benchmark, "verify_result", return_value={
+                  "status": "INFERENCE_BOUND", "plan_sha256": benchmark.digest(plan),
+                  "result_sha256": benchmark.filehash(result)}),
               patch.object(benchmark, "require_task_intake", return_value={"region_proposal_required": False})):
             self.assertEqual(benchmark.main([
                 "seal-model-only", "--root", str(self.root), "--run", run,

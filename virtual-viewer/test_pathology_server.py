@@ -21,6 +21,12 @@ class LocalRemote:
                               capture_output=True, text=True, check=True, timeout=timeout).stdout
 
 
+class PreflightRemote(LocalRemote):
+    def preflight(self):
+        return {'gpu_rows': ['2, 0, 8 GiB'], 'disk_free_gib': 10, 'process_inventory_checked': True,
+                'tmux_checked': True}
+
+
 class PathologyServerTests(TestCase):
     @skipUnless(os.environ.get('MEMORY_TEST_IMAGE'), 'Requires a local Python image ID')
     def test_worker_image_registration_preserves_coordinator(self):
@@ -59,24 +65,54 @@ class PathologyServerTests(TestCase):
                 pathology_server.install(remote)
 
     def test_worker_uses_allocated_gpu_and_explicit_runtime(self):
-        remote = LocalRemote('/tmp/test-workspace')
-        cmd = pathology_server.command(remote, 'virtual-viewer/memory_worker.py',
-                                       ['--method-run', 'folder with spaces'], True, '/verified/python')
-        self.assertIn('CUDA_VISIBLE_DEVICES=2', cmd)
-        self.assertIn('/verified/python', cmd)
-        self.assertIn("'folder with spaces'", cmd)
-        self.assertIn('/runtime/microworld-pathology/', cmd)
-        with self.assertRaises(ValueError):
-            pathology_server.command(remote, 'virtual-viewer/memory_worker.py', [], False)
-        with self.assertRaises(ValueError):
-            pathology_server.command(remote, 'other-script.py', [], False)
+        with tempfile.TemporaryDirectory() as folder:
+            remote = LocalRemote(folder)
+            release = pathology_server.install(remote)
+            cmd = pathology_server.command(remote, 'virtual-viewer/memory_worker.py',
+                                           ['--method-run', 'folder with spaces'], True, '/verified/python')
+            self.assertIn('CUDA_VISIBLE_DEVICES=2', cmd)
+            self.assertIn('/verified/python', cmd)
+            self.assertIn("'folder with spaces'", cmd)
+            self.assertIn('/runtime/microworld-pathology/', cmd)
+            self.assertIn('MICROWORLD_WORKFLOW_RELEASE=' + release['release'], cmd)
+            with self.assertRaises(ValueError):
+                pathology_server.command(remote, 'virtual-viewer/memory_worker.py', [], False)
+            with self.assertRaises(ValueError):
+                pathology_server.command(remote, 'other-script.py', [], False)
 
     def test_only_benchmark_worker_is_exposed_to_server(self):
-        remote = LocalRemote('/tmp/test-workspace')
-        script = 'pathology_harness/benchmark_sessions.py'
-        cmd = pathology_server.command(remote, script, ['worker', '--run', 'first'], True)
-        self.assertIn('CUDA_VISIBLE_DEVICES=2', cmd)
-        with self.assertRaises(ValueError):
-            pathology_server.command(remote, script, ['predict'], True)
-        with self.assertRaises(ValueError):
-            pathology_server.command(remote, script, ['worker'], False)
+        with tempfile.TemporaryDirectory() as folder:
+            remote = LocalRemote(folder)
+            pathology_server.install(remote)
+            script = 'pathology_harness/benchmark_sessions.py'
+            cmd = pathology_server.command(remote, script, ['worker', '--run', 'first'], True)
+            self.assertIn('CUDA_VISIBLE_DEVICES=2', cmd)
+            with self.assertRaises(ValueError):
+                pathology_server.command(remote, script, ['predict'], True)
+            with self.assertRaises(ValueError):
+                pathology_server.command(remote, script, ['worker'], False)
+
+    def test_preflight_fails_closed_when_workflow_verification_is_false(self):
+        with tempfile.TemporaryDirectory() as folder:
+            remote = PreflightRemote(folder)
+            with self.assertRaisesRegex(ValueError, 'missing or does not match'):
+                pathology_server.preflight(remote)
+            release = pathology_server.install(remote)
+            result = pathology_server.preflight(remote)
+            self.assertIs(result['workflow_verified'], True)
+            self.assertEqual(result['release'], release['release'])
+            (Path(folder) / pathology_server.release_path(release['release']) /
+             'pathology_harness/scripts/pathology_routes.py').write_text('tampered')
+            with self.assertRaisesRegex(ValueError, 'missing or does not match'):
+                pathology_server.preflight(remote)
+
+    def test_command_fails_closed_without_verified_release(self):
+        with tempfile.TemporaryDirectory() as folder:
+            remote = LocalRemote(folder)
+            with self.assertRaisesRegex(ValueError, 'No verified workflow release|missing or does not match'):
+                pathology_server.command(remote, 'virtual-viewer/memory_worker.py', [], True)
+            release = pathology_server.install(remote)
+            (Path(folder) / pathology_server.release_path(release['release']) /
+             'pathology_harness/scripts/pathology_routes.py').write_text('tampered')
+            with self.assertRaisesRegex(ValueError, 'missing or does not match'):
+                pathology_server.command(remote, 'virtual-viewer/memory_worker.py', [], True)
