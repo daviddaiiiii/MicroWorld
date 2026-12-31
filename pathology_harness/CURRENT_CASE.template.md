@@ -22,6 +22,8 @@
 
 - **Read:** `pathology_harness/harness.py`, `pathology_harness/model_catalog.md`, and each routed `skills/*/SKILL.md`
 - **Requested labels:**
+- **Data catalog review (searches, candidates, eligibility, overlap):**
+- **Organ-specific adaptation decision and rationale:**
 - **Candidate model/head and checkpoint:**
 - **Training/validation domain:**
 - **Decision:** direct transfer / validated adaptation / available model / blocked

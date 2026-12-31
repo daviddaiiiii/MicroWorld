@@ -44,7 +44,22 @@ def trial_fixture():
              trial_id="microworld-" + "a"*32, worker_image="sha256:" + "b"*64,
              uid=65534, gid=65534, read_only_inputs=True)
 
-def selection_fixture(plan):
+def selection_fixture(plan, request=None):
+ request=request or {}
+ labels=list(request.get('required_labels') or [entry.get('output_label',entry['id']) for entry in plan['endpoints']])
+ organ=request.get('target_organ') or request.get('organ') or 'Synthetic organ'
+ max_mpp=max(plan['scale']['model_mpp']) if plan.get('scale') else .5
+ supported=[entry for entry in plan['endpoints'] if entry.get('supported',True)]
+ review=dict(
+  searched_terms=[f"{organ} nuclear {' '.join(str(label) for label in labels)}"],
+  candidates=[dict(name='Fixture dataset', tissue=organ, stain='H&E',
+                   labels=', '.join(str(label) for label in labels), geometry='nuclear instances',
+                   scale=f'{max_mpp} um/px', access='Fixture access', license='Fixture license',
+                   overlap='Patient-disjoint fixture', reason='Synthetic target-organ supervision fixture',
+                   training_eligible=True, endpoint_ids=[entry['id'] for entry in supported])],
+  organ_specific_review=dict(model_scope='multi_organ', decision='adapt',
+                             catalog_candidates=['Fixture dataset'],
+                             rationale='Use the synthetic target-organ fixture for adaptation.'))
  return dict(task_intake=plan['task_intake'], model='GPFM', method_id=plan['method_id'],
              method='Synthetic trained spatial head', scope='Fixture ROI', domain='Synthetic data',
              preprocessing='Fixture crop', independent=True,
@@ -52,11 +67,13 @@ def selection_fixture(plan):
              model_mpp=plan['scale']['model_mpp'], physical_context_um=plan['scale']['physical_context_um'],
              endpoints={entry['id']:entry['requested_finding'] for entry in plan['endpoints']},
              target_labels={entry['id']:entry.get('output_label',entry['id']) for entry in plan['endpoints']},
-             target_organ='Synthetic organ', target_stain='H&E', starting_weights='Synthetic weights',
-             task_head='Synthetic head', adaptation_route='Direct target-specific adaptation if needed')
+             target_organ=organ, target_stain='H&E', starting_weights='Synthetic weights',
+             task_head='Synthetic head', adaptation_route='Direct target-specific adaptation if needed',
+             data_catalog_review=review)
 
 def select_fixture(root, plan):
- g.record_method_route(root,'selection',selection_fixture(plan))
+ request=g.read(Path(root)/plan['task_intake']['path'])
+ g.record_method_route(root,'selection',selection_fixture(plan,request))
  g.record_method_route(root,'selection_decision',dict(decision='approve',user_authorization='Approved fixture selection'))
 
 def checkpoint_fixture(plan, status='compatible'):
@@ -452,6 +469,70 @@ class MethodRoutingTests(unittest.TestCase):
         self.plan['endpoints']=[dict(id='healthy',requested_finding='Healthy gland outlines',supported=True,output_label='healthy glands')]
         with self.assertRaisesRegex(g.GateError, 'every individual required_label'):
             g.record_method_route(self.root,'selection',selection_fixture(self.plan))
+
+    def _breast_catalog_selection(self):
+        request = g.read(self.root / 'task_request.json')
+        request.update(organ='breast', target_organ='breast', stain='H&E',
+                       task_scale='nuclear', task_scales=['nuclear'],
+                       required_labels=['tumor', 'immune', 'stromal', 'other/unlabeled'])
+        request_ref = evidence(self.root, 'task_request.json', request)
+        labels = request['required_labels']
+        selection = selection_fixture(self.plan, request)
+        selection.update(
+            task_intake=request_ref,
+            model='CellViT-SAM-H', target_organ='breast',
+            endpoints={key: key for key in ('tumor', 'immune', 'stromal', 'other')},
+            target_labels={'tumor': 'tumor', 'immune': 'immune', 'stromal': 'stromal', 'other': 'other/unlabeled'},
+        )
+        def candidate(name, tissue, eligible=False, endpoint_ids=None):
+            record = dict(name=name, tissue=tissue, stain='H&E', labels='tumor, immune, stromal',
+                          geometry='nuclear instances', scale='40x / 0.25 um/px', access='verify',
+                          license='verify', overlap='verify patient independence',
+                          reason='Reviewed for breast nuclear supervision', training_eligible=eligible)
+            if eligible:
+                record['endpoint_ids'] = endpoint_ids or ['tumor', 'immune', 'stromal']
+            return record
+        selection['data_catalog_review'] = dict(
+            searched_terms=['breast nuclear tumor immune stromal other unlabeled'],
+            candidates=[candidate('NuCLS', 'breast'), candidate('BC-MultiSet', 'breast', True),
+                        candidate('TIGER', 'breast')],
+            organ_specific_review=dict(model_scope='multi_organ', decision='adapt',
+                                       catalog_candidates=['BC-MultiSet'],
+                                       rationale='Use BC-MultiSet breast nuclear supervision for adaptation.'),
+        )
+        return request, selection, candidate
+
+    def test_selection_requires_label_driven_data_catalog_review(self):
+        request, selection, candidate = self._breast_catalog_selection()
+        missing = dict(selection)
+        missing.pop('data_catalog_review')
+        with self.assertRaisesRegex(g.GateError, 'data_catalog_review'):
+            g.record_method_route(self.root, 'selection', missing)
+        partial = copy.deepcopy(selection)
+        partial['data_catalog_review']['searched_terms'] = ['breast nuclear tumor immune']
+        with self.assertRaisesRegex(g.GateError, 'stromal'):
+            g.record_method_route(self.root, 'selection', partial)
+        omitted = copy.deepcopy(selection)
+        omitted['data_catalog_review']['candidates'] = [
+            item for item in omitted['data_catalog_review']['candidates'] if item['name'] != 'BC-MultiSet'
+        ]
+        with self.assertRaisesRegex(g.GateError, 'BC-MultiSet'):
+            g.record_method_route(self.root, 'selection', omitted)
+
+    def test_multi_organ_selection_must_justify_rejecting_organ_specific_supervision(self):
+        request, selection, candidate = self._breast_catalog_selection()
+        selection['data_catalog_review']['organ_specific_review'].update(
+            decision='retain_native', rationale='Native weights are sufficient.')
+        for scope in ('multi_organ', 'organ_specific'):
+            selection['data_catalog_review']['organ_specific_review']['model_scope'] = scope
+            with self.subTest(scope=scope), self.assertRaisesRegex(g.GateError, 'BC-MultiSet'):
+                g.record_method_route(self.root, 'selection', selection)
+        selection['data_catalog_review']['organ_specific_review'].update(
+            model_scope='multi_organ',
+            rationale='BC-MultiSet access and license are unverified, so retain native weights for this run.')
+        result = g.record_method_route(self.root, 'selection', selection)
+        self.assertEqual(result['status'], 'WAITING_SELECTION_APPROVAL')
+        self.assertEqual(result['selection']['route_version'], 5)
 
     def test_broad_checkpoint_requires_adaptation_research_and_user_fallback(self):
         self.plan['purpose']='baseline'

@@ -16,6 +16,7 @@ from pathology_approvals import (
 )
 
 
+from pathology_catalog_review import validate_data_catalog_review
 from pathology_checkpoints import (
     accept_limitations,
     catalog_selection,
@@ -32,8 +33,8 @@ from pathology_checkpoints import (
 )
 
 METHOD_ROUTE = "method_route.jsonl"
-ROUTE_VERSION = 4
-STRUCTURED_ROUTE_VERSIONS = (2, 3, 4)
+ROUTE_VERSION = 5
+STRUCTURED_ROUTE_VERSIONS = (2, 3, 4, 5)
 
 
 def route_version(events):
@@ -186,7 +187,7 @@ def route_status(events):
         return route_status_v2(events)
     if version == 3:
         return route_status_v3(events)
-    if version == 4:
+    if version in (4, 5):
         return route_status_v4(events)
     return route_status_legacy(events)
 
@@ -200,7 +201,7 @@ def expected_route_stage(events):
         "WAITING_USER": "approval",
     }
     version = route_version(events)
-    if version in (3, 4):
+    if version in (3, 4, 5):
         return {
             **base,
             "WAITING_SELECTION_APPROVAL": "selection_decision",
@@ -259,7 +260,7 @@ def validate_route_event(root, events, stage, record, route_head=None, used_turn
                 isinstance(pair, list) and len(pair) == 2 and all(number(v) and v > 0 for v in pair),
                 f"Method route {field} needs a positive X/Y pair",
             )
-        if record.get("route_version") in (3, ROUTE_VERSION):
+        if record.get("route_version") in (3, 4, ROUTE_VERSION):
             route_fields(
                 record, ("target_organ", "target_stain", "starting_weights", "task_head", "adaptation_route")
             )
@@ -286,6 +287,8 @@ def validate_route_event(root, events, stage, record, route_head=None, used_turn
                         record["target_" + key].strip().casefold() == value.strip().casefold(),
                         f"Selected target {key} differs from the task intake",
                     )
+            if record.get("route_version") == ROUTE_VERSION:
+                validate_data_catalog_review(record, request)
     if stage == "selection_decision":
         route_fields(record, ("user_authorization",))
         need(record.get("decision") in ("approve", "stop"), "Approve or stop the selected method")
