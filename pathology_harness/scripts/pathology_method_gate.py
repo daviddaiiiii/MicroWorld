@@ -175,11 +175,11 @@ def main(argv=None):
         ("record-checkpoint", "Record the checked checkpoint or why it falls short"),
         (
             "decide-checkpoint",
-            "Record whether the user accepts a compatible checkpoint or requests adaptation research",
+            "Legacy decision for an existing v2 compatible checkpoint; new routes require a proposal first",
         ),
-        ("propose-adaptation", "Record an adaptation proposal or a blocked search and return user choices"),
+        ("propose-adaptation", "Record an adaptation proposal, no-adaptation rationale or blocked search"),
         ("authorize-adaptation", "Record the user’s explicit authorization for the proposal"),
-        ("decide-adaptation", "Record the decision to use limited existing weights, keep searching or stop"),
+        ("decide-adaptation", "Record the post-proposal decision to use existing weights, keep searching or stop"),
         ("run-adaptation", "Run a fitting command only after adaptation is authorized"),
         (
             "record-adapted-checkpoint",

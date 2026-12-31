@@ -221,24 +221,42 @@ def validate_current_proposal(record, events):
                 f"Adaptation for {endpoint} lacks eligible mapped supervision",
             )
         elif item["strategy"] == "retain":
+            checkpoint = events["checkpoint"]
             need(
-                checkpoint_usable(events["checkpoint"])
-                and usable_endpoint(events["checkpoint"]["endpoint_review"][endpoint]),
+                checkpoint.get("status") == "not_required"
+                or (
+                    checkpoint_usable(checkpoint)
+                    and usable_endpoint(checkpoint["endpoint_review"][endpoint])
+                ),
                 f"Cannot retain unsupported checkpoint endpoint {endpoint}",
             )
         else:
             route_fields(item, ("limitation",))
     adapting = any(item["strategy"] == "adapt" for item in endpoint_plan.values())
-    need(
-        adapting == (record.get("outcome") == "viable"),
-        "A viable adaptation must train at least one endpoint; blocked research cannot authorize fitting",
-    )
+    outcome = record.get("outcome")
+    if outcome == "viable":
+        need(adapting, "A viable adaptation must train at least one endpoint")
+    elif outcome == "not_needed":
+        need(not adapting, "A no-adaptation proposal cannot schedule fitting")
+        need(
+            events["checkpoint"].get("status") in ("compatible", "not_required"),
+            "A no-adaptation proposal requires a compatible checkpoint or a route requiring no checkpoint",
+        )
+        need(
+            all(item["strategy"] == "retain" for item in endpoint_plan.values()),
+            "A no-adaptation proposal must retain every selected endpoint",
+        )
+    else:
+        need(not adapting, "Blocked research cannot authorize fitting")
 
 
 def validate_adaptation_proposal(record):
     # Earlier proposals have no research outcome or structured dataset review.
     outcome = record.get("outcome")
-    need(outcome in (None, "viable", "blocked"), "Adaptation outcome must be viable or blocked")
+    need(
+        outcome in (None, "viable", "blocked", "not_needed"),
+        "Adaptation outcome must be viable, blocked or not_needed",
+    )
     if outcome == "blocked":
         route_fields(record, ("search_summary", "remaining_gap"))
         if "verification_step" in record:
@@ -249,7 +267,7 @@ def validate_adaptation_proposal(record):
             route_fields(record, ("starting_model", "supported_scope", "unsupported_scope"))
     datasets = record.get("datasets")
     need(
-        isinstance(datasets, list) and (datasets or outcome == "blocked"),
+        isinstance(datasets, list) and (datasets or outcome in ("blocked", "not_needed")),
         "Describe the external supervision investigated",
     )
     for dataset in datasets:

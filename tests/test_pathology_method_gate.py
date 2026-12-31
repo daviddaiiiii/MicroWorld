@@ -60,6 +60,14 @@ def proposal_fixture(plan):
                             overlap='Patient-disjoint',evidence='Synthetic release',concerns=[],training_eligible=True,
                             endpoint_ids=[entry['id'] for entry in plan['endpoints'] if entry['supported']])])
 
+def no_adaptation_proposal_fixture(plan):
+ return dict(outcome='not_needed', method_id=plan['method_id'],
+             approach='Retain the compatible existing checkpoint without additional fitting.',
+             validation='Synthetic target validation matches every selected endpoint.',
+             endpoint_plan={entry['id']:dict(strategy='retain',evidence='Verified existing checkpoint support')
+                            for entry in plan['endpoints']},
+             datasets=[])
+
 def adapted_fixture(root, plan):
  g.record_method_route(root,'training_execution',dict(command=['synthetic_train'],exit_code=0))
  record=checkpoint_fixture(plan,'incompatible' if any(not e['supported'] for e in plan['endpoints']) else 'compatible')
@@ -77,8 +85,13 @@ def route_fixture(root, plan):
  select_fixture(root,plan)
  g.record_method_route(root,'discovery',{})
  if plan['purpose']=='baseline':
-  g.record_method_route(root,'checkpoint',checkpoint_fixture(plan))
-  g.record_method_route(root,'checkpoint_decision',dict(decision='use_existing',user_authorization='Approved verified checkpoint'))
+  checkpoint=checkpoint_fixture(plan)
+  g.record_method_route(root,'checkpoint',checkpoint)
+  proposal=no_adaptation_proposal_fixture(plan)
+  g.record_method_route(root,'proposal',proposal)
+  g.record_method_route(root,'adaptation_decision',dict(decision='use_existing',
+      user_authorization='Approved verified checkpoint',
+      accepted_limitations=g.proposal_limitations(proposal,checkpoint)))
  else:
   g.record_method_route(root,'checkpoint',checkpoint_fixture(plan,'unavailable'))
   proposal=proposal_fixture(plan)
@@ -453,17 +466,49 @@ class MethodRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(g.GateError,'Run authorized adaptation'):
             g.record_method_route(self.root,'adapted_checkpoint',{})
 
-    def test_matched_native_checkpoint_requires_decision_but_no_adaptation(self):
+    def test_matched_native_checkpoint_requires_proposal_before_existing_decision(self):
         self.plan['purpose']='baseline'
         select_fixture(self.root,self.plan)
         g.record_method_route(self.root,'discovery',{})
         result=g.record_method_route(self.root,'checkpoint',checkpoint_fixture(self.plan))
-        self.assertEqual(result['status'],'WAITING_CHECKPOINT_DECISION')
-        with self.assertRaisesRegex(g.GateError,'WAITING_CHECKPOINT_DECISION'):
+        self.assertEqual(result['status'],'ADAPTATION_RESEARCH_REQUIRED')
+        with self.assertRaisesRegex(g.GateError,'ADAPTATION_RESEARCH_REQUIRED'):
+            g.record_method_route(self.root,'checkpoint_decision',dict(decision='use_existing',user_authorization='Bypass proposal'))
+        rejected=self.cli('decide-checkpoint','--decision','use_existing','--approval','Bypass proposal')
+        self.assertEqual(rejected.returncode,1)
+        self.assertIn('ADAPTATION_RESEARCH_REQUIRED',rejected.stdout+rejected.stderr)
+        with self.assertRaisesRegex(g.GateError,'ADAPTATION_RESEARCH_REQUIRED'):
             self.freeze()
-        g.record_method_route(self.root,'checkpoint_decision',dict(decision='use_existing',user_authorization='Native checkpoint is enough'))
+        incomplete=no_adaptation_proposal_fixture(self.plan)
+        incomplete['endpoint_plan']['normal']=dict(strategy='unsupported',evidence='Missing validation',limitation='Unverified')
+        with self.assertRaisesRegex(g.GateError,'retain every selected endpoint'):
+            g.record_method_route(self.root,'proposal',incomplete)
+        proposal=no_adaptation_proposal_fixture(self.plan)
+        result=g.record_method_route(self.root,'proposal',proposal)
+        self.assertEqual(result['status'],'WAITING_ADAPTATION_DECISION')
+        self.assertEqual(result['decision_options'],
+                         ['Use existing checkpoint with disclosed limitations','Keep searching','Stop'])
+        self.assertEqual(result['proposal'],proposal)
+        with self.assertRaisesRegex(g.GateError,'WAITING_ADAPTATION_DECISION'):
+            self.freeze()
+        with self.assertRaisesRegex(g.GateError,'no-adaptation proposal cannot authorize fitting'):
+            g.record_method_route(self.root,'approval',{'user_authorization':'Fit anyway'})
+        denied=self.cli('authorize-adaptation','--approval','Fit anyway')
+        self.assertEqual(denied.returncode,1)
+        self.assertIn('no-adaptation proposal',denied.stdout+denied.stderr)
+        g.record_method_route(self.root,'adaptation_decision',dict(decision='use_existing',
+            user_authorization='Native checkpoint is enough'))
         self.freeze()
         self.assertEqual(g.check(self.root,self.registry)['status'],'RUN_READY')
+
+    def test_no_adaptation_proposal_requires_compatible_checkpoint(self):
+        self.plan['purpose']='baseline'
+        select_fixture(self.root,self.plan)
+        g.record_method_route(self.root,'discovery',{})
+        checkpoint=checkpoint_fixture(self.plan,'incompatible')
+        g.record_method_route(self.root,'checkpoint',checkpoint)
+        with self.assertRaisesRegex(g.GateError,'compatible checkpoint'):
+            g.record_method_route(self.root,'proposal',no_adaptation_proposal_fixture(self.plan))
 
     def test_search_decision_preserves_history_and_requires_new_approval(self):
         select_fixture(self.root,self.plan)
@@ -506,6 +551,23 @@ class MethodRoutingTests(unittest.TestCase):
         g.record_method_route(self.root,'adapted_decision',dict(decision='use_adapted',user_authorization='Accepted validated fitted weights'))
         self.freeze()
         self.assertEqual(g.check(self.root,self.registry)['status'],'RUN_READY')
+
+    def test_v2_route_remains_valid_under_its_original_checkpoint_decision(self):
+        selection=selection_fixture(self.plan)
+        selection['route_version']=2
+        checkpoint=checkpoint_fixture(self.plan)
+        previous=None
+        stages=[('selection',selection),
+                ('selection_decision',dict(decision='approve',user_authorization='Approved v2 selection')),
+                ('discovery',{}),('checkpoint',checkpoint),
+                ('checkpoint_decision',dict(decision='use_existing',user_authorization='Accepted v2 checkpoint'))]
+        with (self.root/g.METHOD_ROUTE).open('w') as stream:
+            for stage,record in stages:
+                row=dict(stage=stage,record=record,previous_sha256=previous,recorded_at=g.now())
+                previous=g.digest(row);stream.write(json.dumps({**row,'sha256':previous})+'\n')
+        with (self.root/g.METHOD_ROUTE).open() as stream:
+            events,_=g.read_route(self.root,stream)
+        self.assertEqual(g.route_status(events),'CHECKPOINT_RESOLVED')
 
     def test_historical_route_can_verify_but_cannot_freeze_new_plan(self):
         self.plan['purpose']='baseline'

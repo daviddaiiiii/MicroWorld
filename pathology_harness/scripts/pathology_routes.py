@@ -26,30 +26,36 @@ from pathology_checkpoints import (
 )
 
 METHOD_ROUTE = "method_route.jsonl"
-ROUTE_VERSION = 2
+ROUTE_VERSION = 3
+STRUCTURED_ROUTE_VERSIONS = (2, 3)
+
+
+def route_version(events):
+    return events.get("selection", {}).get("route_version")
 
 
 def current_route(events):
-    return events.get("selection", {}).get("route_version") == ROUTE_VERSION
+    return route_version(events) in STRUCTURED_ROUTE_VERSIONS
 
 
-def route_status(events):
+def latest_route(events):
+    return route_version(events) == ROUTE_VERSION
+
+
+def route_status_v2(events):
     if "selection" not in events:
         return "METHOD_SELECTION_REQUIRED"
-    if current_route(events):
-        selection_decision = events.get("selection_decision")
-        if selection_decision is None:
-            return "WAITING_SELECTION_APPROVAL"
-        if selection_decision["decision"] == "stop":
-            return "ROUTE_STOPPED"
+    selection_decision = events.get("selection_decision")
+    if selection_decision is None:
+        return "WAITING_SELECTION_APPROVAL"
+    if selection_decision["decision"] == "stop":
+        return "ROUTE_STOPPED"
     if "discovery" not in events:
         return "CHECKPOINT_DISCOVERY_READY"
     if "checkpoint" not in events:
         return "CHECKPOINT_DISCOVERY_STARTED"
     checkpoint = events["checkpoint"]
     if checkpoint["status"] in ("compatible", "not_required"):
-        if not current_route(events):
-            return "CHECKPOINT_RESOLVED"
         decision = events.get("checkpoint_decision")
         if decision is None:
             return "WAITING_CHECKPOINT_DECISION"
@@ -59,25 +65,73 @@ def route_status(events):
             return "ROUTE_STOPPED"
     if "proposal" not in events:
         return "ADAPTATION_RESEARCH_REQUIRED"
-    if current_route(events):
-        if "adaptation_decision" in events:
-            decision = events["adaptation_decision"]["decision"]
-            return {
-                "use_existing": "CHECKPOINT_RESOLVED",
-                "stop": "ROUTE_STOPPED",
-                "keep_searching": "ADAPTATION_SEARCH_CONTINUES",
-            }[decision]
-        if "approval" not in events:
-            return "WAITING_ADAPTATION_DECISION"
-        if "adapted_checkpoint" not in events:
-            return "ADAPTATION_AUTHORIZED"
-        if "adapted_decision" not in events:
-            return "WAITING_ADAPTED_CHECKPOINT_DECISION"
-        return (
-            "ADAPTED_CHECKPOINT_RESOLVED"
-            if events["adapted_decision"]["decision"] == "use_adapted"
-            else "ROUTE_STOPPED"
-        )
+    if "adaptation_decision" in events:
+        decision = events["adaptation_decision"]["decision"]
+        return {
+            "use_existing": "CHECKPOINT_RESOLVED",
+            "stop": "ROUTE_STOPPED",
+            "keep_searching": "ADAPTATION_SEARCH_CONTINUES",
+        }[decision]
+    if "approval" not in events:
+        return "WAITING_ADAPTATION_DECISION"
+    if "adapted_checkpoint" not in events:
+        return "ADAPTATION_AUTHORIZED"
+    if "adapted_decision" not in events:
+        return "WAITING_ADAPTED_CHECKPOINT_DECISION"
+    return (
+        "ADAPTED_CHECKPOINT_RESOLVED"
+        if events["adapted_decision"]["decision"] == "use_adapted"
+        else "ROUTE_STOPPED"
+    )
+
+
+def route_status_v3(events):
+    if "selection" not in events:
+        return "METHOD_SELECTION_REQUIRED"
+    selection_decision = events.get("selection_decision")
+    if selection_decision is None:
+        return "WAITING_SELECTION_APPROVAL"
+    if selection_decision["decision"] == "stop":
+        return "ROUTE_STOPPED"
+    if "discovery" not in events:
+        return "CHECKPOINT_DISCOVERY_READY"
+    if "checkpoint" not in events:
+        return "CHECKPOINT_DISCOVERY_STARTED"
+    # Version 3 always requires a proposal before any final checkpoint decision.
+    if "proposal" not in events:
+        return "ADAPTATION_RESEARCH_REQUIRED"
+    if "adaptation_decision" in events:
+        decision = events["adaptation_decision"]["decision"]
+        return {
+            "use_existing": "CHECKPOINT_RESOLVED",
+            "stop": "ROUTE_STOPPED",
+            "keep_searching": "ADAPTATION_SEARCH_CONTINUES",
+        }[decision]
+    if "approval" not in events:
+        return "WAITING_ADAPTATION_DECISION"
+    if "adapted_checkpoint" not in events:
+        return "ADAPTATION_AUTHORIZED"
+    if "adapted_decision" not in events:
+        return "WAITING_ADAPTED_CHECKPOINT_DECISION"
+    return (
+        "ADAPTED_CHECKPOINT_RESOLVED"
+        if events["adapted_decision"]["decision"] == "use_adapted"
+        else "ROUTE_STOPPED"
+    )
+
+
+def route_status_legacy(events):
+    if "selection" not in events:
+        return "METHOD_SELECTION_REQUIRED"
+    if "discovery" not in events:
+        return "CHECKPOINT_DISCOVERY_READY"
+    if "checkpoint" not in events:
+        return "CHECKPOINT_DISCOVERY_STARTED"
+    checkpoint = events["checkpoint"]
+    if checkpoint["status"] in ("compatible", "not_required"):
+        return "CHECKPOINT_RESOLVED"
+    if "proposal" not in events:
+        return "ADAPTATION_RESEARCH_REQUIRED"
     if events["proposal"].get("outcome") == "blocked":
         return "ADAPTATION_BLOCKED"
     if "approval" not in events:
@@ -85,23 +139,45 @@ def route_status(events):
     return "ADAPTATION_AUTHORIZED"
 
 
+def route_status(events):
+    version = route_version(events)
+    if version == 2:
+        return route_status_v2(events)
+    if version == 3:
+        return route_status_v3(events)
+    return route_status_legacy(events)
+
+
 def validate_route_event(root, events, stage, record):
-    expected = {
+    base = {
         "METHOD_SELECTION_REQUIRED": "selection",
         "CHECKPOINT_DISCOVERY_READY": "discovery",
         "CHECKPOINT_DISCOVERY_STARTED": "checkpoint",
         "ADAPTATION_RESEARCH_REQUIRED": "proposal",
         "WAITING_USER": "approval",
-    }.get(route_status(events))
-    if current_route(events):
+    }
+    version = route_version(events)
+    if version == 3:
         expected = {
+            **base,
+            "WAITING_SELECTION_APPROVAL": "selection_decision",
+            "WAITING_ADAPTATION_DECISION": ("approval", "adaptation_decision"),
+            "ADAPTATION_SEARCH_CONTINUES": "proposal",
+            "ADAPTATION_AUTHORIZED": ("training_execution", "adapted_checkpoint"),
+            "WAITING_ADAPTED_CHECKPOINT_DECISION": "adapted_decision",
+        }.get(route_status(events))
+    elif version == 2:
+        expected = {
+            **base,
             "WAITING_SELECTION_APPROVAL": "selection_decision",
             "WAITING_CHECKPOINT_DECISION": "checkpoint_decision",
             "WAITING_ADAPTATION_DECISION": ("approval", "adaptation_decision"),
             "ADAPTATION_SEARCH_CONTINUES": "proposal",
             "ADAPTATION_AUTHORIZED": ("training_execution", "adapted_checkpoint"),
             "WAITING_ADAPTED_CHECKPOINT_DECISION": "adapted_decision",
-        }.get(route_status(events), expected)
+        }.get(route_status(events))
+    else:
+        expected = base.get(route_status(events))
     allowed = expected if isinstance(expected, tuple) else (expected,)
     need(stage in allowed, f"Cannot record {stage} while method route is {route_status(events)}")
     need(isinstance(record, dict), f"Method route {stage} must be an object")
@@ -205,12 +281,20 @@ def validate_route_event(root, events, stage, record):
     if stage == "proposal":
         validate_adaptation_proposal(record)
         if current_route(events):
-            need(record.get("outcome") in ("viable", "blocked"), "Declare the adaptation research outcome")
+            allowed = (
+                ("viable", "blocked")
+                if route_version(events) == 2
+                else ("viable", "blocked", "not_needed")
+            )
+            need(record.get("outcome") in allowed, "Declare the adaptation research outcome")
             validate_current_proposal(record, events)
     if stage == "approval":
         route_fields(record, ("user_authorization",))
         if current_route(events):
-            need(events["proposal"].get("outcome") == "viable", "Blocked research cannot authorize fitting")
+            need(
+                events["proposal"].get("outcome") == "viable",
+                "Blocked research or a no-adaptation proposal cannot authorize fitting",
+            )
             accept_limitations(record, proposal_limitations(events["proposal"], events["checkpoint"]))
     if stage == "adaptation_decision":
         route_fields(record, ("user_authorization",))
@@ -219,10 +303,24 @@ def validate_route_event(root, events, stage, record):
             "Choose existing checkpoint, keep searching or stop",
         )
         if record["decision"] == "use_existing":
-            need(
-                checkpoint_usable(events["checkpoint"]), "No verified usable existing checkpoint is available"
-            )
-            accept_limitations(record, checkpoint_limitations(events["checkpoint"]))
+            checkpoint = events["checkpoint"]
+            if route_version(events) == 2:
+                need(
+                    checkpoint_usable(checkpoint),
+                    "No verified usable existing checkpoint is available",
+                )
+                required = checkpoint_limitations(checkpoint)
+            else:
+                if checkpoint.get("status") != "not_required":
+                    need(
+                        checkpoint_usable(checkpoint),
+                        "No verified usable existing checkpoint is available",
+                    )
+                required = sorted(
+                    set(checkpoint_limitations(checkpoint))
+                    | set(proposal_limitations(events["proposal"], checkpoint))
+                )
+            accept_limitations(record, required)
     if stage == "training_execution":
         need(
             record.get("exit_code") == 0
@@ -347,11 +445,11 @@ def record_method_route(root, stage, record):
         if result["status"] == "WAITING_ADAPTATION_DECISION":
             proposal, checkpoint = events["proposal"], events["checkpoint"]
             options = ["Keep searching", "Stop"]
-            if checkpoint_usable(checkpoint):
+            if checkpoint.get("status") == "not_required" or checkpoint_usable(checkpoint):
                 options.insert(0, "Use existing checkpoint with disclosed limitations")
             if proposal["outcome"] == "viable":
                 options.insert(0, "Proceed with proposed adaptation")
-            elif proposal.get("verification_step"):
+            elif proposal["outcome"] == "blocked" and proposal.get("verification_step"):
                 options.insert(0, "Verify this dataset")
             result.update(
                 proposal=proposal,
@@ -359,7 +457,7 @@ def record_method_route(root, stage, record):
                 decision_options=options,
                 unsupported_adaptation_endpoints=proposal_limitations(proposal, checkpoint),
                 existing_checkpoint_limitations=checkpoint_limitations(checkpoint),
-                next_action="Present each endpoint, missing supervision, candidate datasets, remaining limitations and user choices. Wait for the decision.",
+                next_action="Present the proposal, each endpoint's plan, any limitations and the user choices. Wait for the decision before fitting or accepting the existing checkpoint.",
             )
         if result["status"] == "WAITING_ADAPTED_CHECKPOINT_DECISION":
             checkpoint = events["adapted_checkpoint"]
@@ -385,8 +483,9 @@ def record_method_route(root, stage, record):
             )
         if result["status"] == "ADAPTATION_RESEARCH_REQUIRED":
             result["next_action"] = (
-                "Investigate full and partial adaptation. Record the proposal or blocked search "
-                "and present the dataset findings in the conversation."
+                "Record a proposal before any final decision: viable or blocked adaptation research, "
+                "or not_needed with retained endpoints when the existing checkpoint is sufficient. "
+                "Present the proposal and limitations in the conversation and wait for the user decision."
             )
         if result["status"] in ("WAITING_USER", "ADAPTATION_BLOCKED"):
             proposal = events["proposal"]
@@ -416,7 +515,7 @@ def require_adaptation_authorization(root):
         events, _ = read_route(root, stream)
     status = route_status(events)
     need(
-        current_route(events), "New fitting requires an updated per-endpoint method route and user decisions"
+        latest_route(events), "New fitting requires the current per-endpoint method route and user decisions"
     )
     need("catalog_models" in events["selection"], "New fitting requires catalog-bound model selection")
     need(status == "ADAPTATION_AUTHORIZED", f"Method route is {status}")
@@ -433,7 +532,7 @@ def require_method_route(root, plan, *, new_plan=False):
         events, _ = read_route(root, stream)
     if new_plan:
         need(
-            current_route(events),
+            latest_route(events),
             "New method plans require the current per-endpoint method selection and user decisions",
         )
     status = route_status(events)
