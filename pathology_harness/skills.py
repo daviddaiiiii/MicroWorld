@@ -47,4 +47,5 @@ def required_documents(scales, *, virtual=False, benchmark=False):
         paths.add("pathology_harness/virtual_scanning.md")
     if benchmark:
         paths.add("pathology_harness/benchmark_sessions.py")
+        paths.add("pathology_harness/benchmark_prompts.md")
     return paths

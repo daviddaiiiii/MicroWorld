@@ -1,0 +1,60 @@
+"""Prior artifacts must stay outside agent-accessible and prediction-input paths."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pathology_harness" / "scripts"))
+import pathology_isolation as isolation
+
+
+class IsolationTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.workspace = self.base / "agent_workspace"
+        self.workspace.mkdir()
+        self.archive = self.base / "coordinator_archive"
+
+    def test_clean_workspace_passes(self):
+        (self.workspace / "roi01.png").write_bytes(b"pixels")
+        (self.workspace / "overview.json").write_text("{}")
+        result = isolation.check_paths([self.workspace])
+        self.assertEqual(result["status"], "CLEAN")
+        self.assertEqual(isolation.find_prior_artifacts(self.workspace), [])
+
+    def test_prior_artifacts_are_detected_and_quarantined_outside_workspace(self):
+        (self.workspace / "roi01.png").write_bytes(b"pixels")
+        (self.workspace / "ground_truth.json").write_text('{"secret": true}')
+        (self.workspace / "prior_predictions").mkdir()
+        (self.workspace / "prior_predictions/mask.png").write_bytes(b"old mask")
+        (self.workspace / "nested").mkdir()
+        (self.workspace / "nested" / "annotations.json").write_text("{}")
+
+        with self.assertRaisesRegex(ValueError, "Prior artifacts"):
+            isolation.check_paths([self.workspace])
+        with self.assertRaisesRegex(ValueError, "outside the agent-accessible workspace"):
+            isolation.quarantine(self.workspace, self.workspace / "archive", apply=True)
+
+        dry = isolation.quarantine(self.workspace, self.archive)
+        self.assertEqual(dry["status"], "DRY_RUN")
+        self.assertTrue((self.workspace / "ground_truth.json").exists())
+        self.assertFalse(self.archive.exists())
+
+        moved = isolation.quarantine(self.workspace, self.archive, apply=True)
+        self.assertEqual(moved["status"], "QUARANTINED")
+        self.assertFalse((self.workspace / "ground_truth.json").exists())
+        self.assertFalse((self.workspace / "prior_predictions").exists())
+        self.assertFalse((self.workspace / "nested" / "annotations.json").exists())
+        self.assertTrue((self.workspace / "roi01.png").exists())
+        self.assertEqual((self.archive / "ground_truth.json").read_text(), '{"secret": true}')
+        self.assertTrue((self.archive / "prior_predictions/mask.png").exists())
+        manifest = json.loads((self.archive / "quarantine_manifest.json").read_text())
+        self.assertEqual(len(manifest["moved"]), 3)
+        self.assertEqual(isolation.check_paths([self.workspace])["status"], "CLEAN")
+
+
+if __name__ == "__main__":
+    unittest.main()

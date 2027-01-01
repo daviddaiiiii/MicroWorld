@@ -73,6 +73,12 @@ class BenchmarkSessionTests(unittest.TestCase):
         self.assertEqual(benchmark.read_seal(self.root, "agent-1")["views"], ["overview", "detail"])
         self.assertEqual(benchmark.read_seal(self.root, "agent-2")["views"], ["overview"])
 
+    def test_prior_artifact_views_are_rejected(self):
+        plan = {**self.plan, "views": {"ground_truth": {}}, "initial_views": ["ground_truth"],
+                "additional_view_budget": 0}
+        with self.assertRaisesRegex(ValueError, "Prior artifacts cannot be benchmark inputs"):
+            benchmark.init(self.base / "artifact-study", plan)
+
     def test_rejects_an_attempt_to_open_a_path_or_unlisted_view(self):
         benchmark.init(self.root, self.plan)
         for run, name, request in (("agent-1", "get_view", self.reference.as_posix()),

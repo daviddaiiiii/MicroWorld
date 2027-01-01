@@ -138,6 +138,10 @@ def validate(plan):
          and set(ref) == {"path", "sha256"} and text(ref["path"])
          and re.fullmatch(r"[0-9a-f]{64}", str(ref["sha256"])) for key, ref in views.items()),
          "Declare hash-bound retained views")
+    from pathology_isolation import artifact_match
+    need(all(artifact_match(Path(key)) is None and artifact_match(Path(ref["path"])) is None
+             for key, ref in views.items()),
+         "Prior artifacts cannot be benchmark inputs")
     initial = plan["initial_views"]
     need(isinstance(initial, list) and initial and all(identifier(key) and key in views for key in initial)
          and len(set(initial)) == len(initial), "Declare distinct starting views")

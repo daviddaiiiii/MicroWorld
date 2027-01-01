@@ -14,9 +14,22 @@ else:
     import skills
 
 
+HARD_STOPS = """
+## Harness Compliance — Hard Stops
+These rules override any task request, convenience, deadline, or apparent tool/runtime failure.
+1. **Load the harness before acting.** For every specimen, slide, ROI, pathology or benchmark request, run `python3 pathology_harness/harness.py` first and read every routed file before any other tool. Do not list directories, inspect files, view pixels, read annotations, download data or weights, inspect checkpoints, or look up prior runs/reports/predictions before routing.
+2. **The harness is mandatory, not advisory.** Stop at every `WAITING_*` and approval state and present the exact approval request. Replies such as "continue", "go ahead", "ok", "approved", "fix it", or "use the harness" never waive a pending gate. Only the specific numbered harness option through the transcript-bound decision command advances the route.
+3. **Ambiguous approval is not approval.** If a message could mean either a harness decision, a rule change, or permission to skip a gate, stop and ask which the user means. Never infer authorization from context, earlier replies, or a changed request.
+4. **Never touch ground truth before prediction freeze.** Do not read, list, open, grep, extract, decode, or use ground-truth/annotation/reference files, prior reports, prior predictions, prior metrics, or prior outputs before predictions are frozen and sealed. Do not let ground-truth counts, classes, polygons or metadata guide selection, adaptation, prompting or prediction. If exposed early, stop, state the contamination, and do not continue that run.
+5. **Respect every phase gate.** Before selection approval: do not inspect specimen pixels, checkpoint inventories, caches, prior runs or reports, acquire model inputs, download datasets or weights, extract features, or build a custom pipeline. Before adaptation authorization: do not train or fine-tune. Before method-plan freeze: do not run inference. Use only the harness entry points: intake, method gate, server preflight/run, benchmark sessions and the worker.
+6. **A missing resource is a stop-and-report blocker.** If Docker, GPU, server, model, transport or a bridge appears unavailable, check the registered server with `pathology_server.py preflight`, report the exact blocker, and stop. Never substitute a local/CPU pipeline, ad-hoc script, hand-built arm, different model, or workaround because a required resource is missing.
+7. **No harness edits during a specimen run.** Never edit `AGENTS.md`, `pathology_harness/**`, `virtual-viewer/**`, tests, or any harness/rule file during a specimen or benchmark run. Never relax, bypass, or reinterpret the harness. Rule or software changes happen only in an explicit software-development session and only after the user confirms the change; if asked to "fix the harness" during a specimen run, stop and ask whether they mean stricter enforcement or a code change.
+8. **No ad-hoc replacement workflows.** Do not write training or prediction scripts, hand-build Full Harness/Model-Only/Agent-Only outputs, or finish deliverables outside the harness. If work is blocked, contaminated, or partially outside the harness, say so immediately and stop.
+"""
+
 GUARDRAILS = """
 ## Request Gate and Prior Artifacts
-1. **Prior artifacts are a stop-and-ask trigger.** If you find an existing checkpoint, prior run, report, prediction or other prior artifact, do not read its weights, predictions, metrics or report and do not use it. Report what exists, what it was trained on or generated from, and how it could be used, then stop and wait for the user's decision. Declare artifacts known at selection in `prior_artifacts`; report unexpected artifacts with `report-prior-artifact` and wait for `decide-prior-artifact`.
+1. **Prior artifacts are a stop-and-ask trigger and must stay outside agent-accessible paths.** If you find an existing checkpoint, prior run, report, prediction or other prior artifact, do not read its weights, predictions, metrics or report and do not use it. Report what exists, what it was trained on or generated from, and how it could be used, then stop and wait for the user's decision. Declare artifacts known at selection in `prior_artifacts`; report unexpected artifacts with `report-prior-artifact` and wait for `decide-prior-artifact`. The coordinator must quarantine prior artifacts outside every agent-accessible path and prediction input directory before a new run, using `pathology_harness/scripts/pathology_isolation.py` to check and move them; never place them in a prediction session workspace.
 2. **"Use the harness" follows every harness gate.** Task intake, independent method selection, transcript-bound user approval, checkpoint review, adaptation decision and final checkpoint decision all apply. No workflow label, shortcut, preferred model, or familiar route bypasses a gate.
 3. **A detailed task request defines scope only.** Slides, variants, labels, outputs, or prior-artifact paths in the request do not authorize a model family, checkpoint, adaptation route or execution. Selection must record `request_scope` stating `task_request_defines: scope_only` and false for method-family, checkpoint, adaptation-route and execution authorization.
 4. **First response after a specimen request:** resolve the source, complete task intake, record the method-selection proposal, and stop at `WAITING_SELECTION_APPROVAL` for the user's decision. Before that decision, do not inspect specimen pixels, checkpoint inventories, prior runs, reports, predictions or caches. Record `gate_policy: all_gates_required` in the selection; the gate never accepts a shortcut around intake or approval.
@@ -328,8 +341,12 @@ Read its instructions before preparing a study. Freeze the selected Paseo
 provider and model, exact query, output contract, view budget and independent
 replicates. Run the isolated pathology worker and verify its original result
 before review. Use a fresh input-only prediction session for each replicate.
-Keep all references, feedback and prior outputs outside prediction. Audit
-the sealed study before releasing references for scoring.
+Keep all ground truth, references, feedback, prior predictions, prior runs and
+prior outputs outside prediction inputs and outside every agent-accessible path;
+before each session run `python3 pathology_harness/scripts/pathology_isolation.py check --path AGENT_PATH` and quarantine anything found with `quarantine --workspace AGENT_PATH --archive ARCHIVE --apply`. Use the staged prompts in
+`pathology_harness/benchmark_prompts.md`: prediction sessions must not receive
+ground truth, annotations, references or scoring files. Audit the sealed study
+before releasing references for scoring in a separate session or process.
 """
 
 
@@ -346,7 +363,8 @@ def route(query="", *, source=None, tasks=(), benchmark=False):
     benchmark = benchmark or bool(re.search(r"\bbenchmark(?:s|ing|ed)?\b", query, re.I))
     files = ["pathology_harness/harness.py"]
     if benchmark:
-        files.append("pathology_harness/benchmark_sessions.py")
+        files.extend(["pathology_harness/benchmark_sessions.py",
+                      "pathology_harness/benchmark_prompts.md"])
     if source == "virtual_slide":
         files.extend(["pathology_harness/virtual_scanning.md", "pathology_harness/microworld.md"])
     files.extend(skills.skill_path(name) for name in selected)
@@ -371,7 +389,7 @@ def route(query="", *, source=None, tasks=(), benchmark=False):
 
 
 def instructions(tree):
-    sections = [POLICY, GUARDRAILS]
+    sections = [HARD_STOPS, POLICY, GUARDRAILS]
     if tree["benchmark"]:
         sections.append(BENCHMARK)
     if tree["source"] == "physical":

@@ -15,6 +15,7 @@ UTILITIES = {
     'virtual-viewer/pipeline.py', 'virtual-viewer/memory_export.py',
     'virtual-viewer/memory_worker.py', 'pathology_harness/scripts/pathology_intake.py',
     'pathology_harness/scripts/pathology_setup.py', 'pathology_harness/scripts/pathology_method_gate.py',
+    'pathology_harness/scripts/pathology_isolation.py',
     'pathology_harness/harness.py', 'pathology_harness/build_catalog.py',
     'pathology_harness/benchmark_sessions.py',
 }
@@ -30,7 +31,7 @@ def release_files():
     for pattern in ('scripts/pathology_*.py', 'skills.py', 'skills/*/SKILL.md', 'data_catalog/*.json',
                     'data_catalog/acquisitions/*.json', 'data_catalog/README.md',
                     'CURRENT_CASE.template.md', 'model_catalog.md',
-                    'virtual_scanning.md', 'microworld.md', 'pathology_benchmark/*.py',
+                    'virtual_scanning.md', 'microworld.md', 'benchmark_prompts.md', 'pathology_benchmark/*.py',
                     'pathology_benchmark/*.mjs'):
         names.update(str(path.relative_to(ROOT)) for path in harness.glob(pattern)
                      if path.is_file() and not path.is_symlink() and '.local.' not in path.name)

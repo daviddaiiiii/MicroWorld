@@ -40,6 +40,21 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(harness.route("virtual gland segmentation and slide classification")["skills"],
                          ("structure", "wsi"))
 
+    def test_hard_stop_rules_are_emitted_and_persisted(self):
+        guide = harness.instructions(harness.route("Benchmark virtual whole-slide gland segmentation"))
+        agents = (ROOT / "AGENTS.md").read_text()
+        for text in (guide, agents):
+            self.assertIn("Harness Compliance", text)
+            self.assertIn("Never touch ground truth before prediction freeze", text)
+            self.assertIn("Ambiguous approval is not approval", text)
+            self.assertIn("A missing resource is a stop-and-report blocker", text)
+            self.assertIn("No harness edits during a specimen run", text)
+            self.assertIn("No ad-hoc replacement workflows", text)
+        self.assertIn("pathology_harness/benchmark_prompts.md", guide)
+        self.assertIn("pathology_isolation.py", guide)
+        self.assertTrue((ROOT / "pathology_harness/benchmark_prompts.md").is_file())
+        self.assertIn("Prompt 1 — Prediction workflow", (ROOT / "pathology_harness/benchmark_prompts.md").read_text())
+
     def test_required_documents_include_each_skill_and_source(self):
         scales = ["structure", "cell", "wsi"]
         docs = required_documents(scales, virtual=True, benchmark=True)

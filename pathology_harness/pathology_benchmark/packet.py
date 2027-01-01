@@ -42,6 +42,12 @@ def validate_packet(packet, *, manual=True):
         need(isinstance(views, dict) and views and all(
             identifier(key) and isinstance(value, dict) for key, value in views.items()
         ), "Declare the permitted unmarked images by ID")
+        from pathology_isolation import artifact_match
+        need(all(artifact_match(Path(key)) is None
+                 and (not isinstance(value.get("path"), str)
+                      or artifact_match(Path(value["path"])) is None)
+                 for key, value in views.items()),
+             "Prior artifacts cannot be benchmark inputs")
         for spec in views.values():
             bounds = spec.get("bounds_level0")
             if bounds is not None:

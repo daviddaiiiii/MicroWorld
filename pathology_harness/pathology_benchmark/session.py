@@ -94,6 +94,13 @@ def init(root, plan):
              and len(set(initial)) == len(initial), "Declare the starting views")
         budget = plan.get("additional_view_budget")
         need(type(budget) is int and 0 <= budget <= len(views) - len(initial), "Invalid frozen navigation budget")
+    from pathology_isolation import artifact_match
+    if isinstance(plan.get("views"), dict):
+        need(all(artifact_match(Path(str(key))) is None
+                 and (not isinstance(value, dict) or not isinstance(value.get("path"), str)
+                      or artifact_match(Path(value["path"])) is None)
+                 for key, value in plan["views"].items()),
+             "Prior artifacts cannot be benchmark inputs")
     hosted = any(packet_for(plan, arm) is None for arm in prediction_arms)
     if hosted and transport == CHATGPT:
         need("max_output_tokens" not in plan, "ChatGPT plan usage does not support max_output_tokens")

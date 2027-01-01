@@ -35,6 +35,15 @@ python3 virtual-viewer/pathology_server.py run virtual-viewer/pipeline.py --run-
 The server-local stage verifies files in place. For WSI/tile-bag methods, use `memory_export.py` with the captured bounds and required input MPP, retaining the associated prompt and coverage evidence. For each chosen endpoint, complete the run-readiness and verification sequence in `harness.py` in the server run directory, using the same `pathology_server.py run` prefix or a shell on the registered server. Freeze the method plan against the request, route, captured memory and declared model assets. `memory_worker.py` must run with `--analysis-runtime` and the allocated GPU when the selected model requires CUDA. Give it the explicit memory bundle, method run, adapter, model assets and output path. The worker stages verified inputs in a fresh, unprivileged container with read-only inputs and no external network. Verify the result and worker receipt, collect the portable result through `pipeline.py collect`, complete overlay review and run `pipeline.py verify`. The Analysis panel reads the same server-resident run records and shows only verified result artifacts.
 Use the model-specific adapter and weights on the server according to the method gate. Queue long work in an owned tmux session if necessary. The viewer does not launch an arbitrary model automatically when a slide opens. A new pathology request supplies the target endpoint, source and scope.
 
+
+## Keep prior artifacts outside agent-accessible paths
+Before a new prediction session, move ground truth, references, prior predictions, prior reports, prior runs and cached outputs outside the agent-accessible workspace and prediction input directory. The coordinator owns a separate archive directory reachable only by the coordinator:
+```sh
+python3 pathology_harness/scripts/pathology_isolation.py check --path AGENT_WORKSPACE --path INPUT_DIR
+python3 pathology_harness/scripts/pathology_isolation.py quarantine --workspace AGENT_WORKSPACE --archive COORDINATOR_ARCHIVE --apply
+```
+Run the same commands on the server with `pathology_server.py run pathology_harness/scripts/pathology_isolation.py ...`. A dry run lists matching paths without moving anything. `--apply` moves them without deleting and writes `quarantine_manifest.json` in the archive. Never put the reference, annotations, previous predictions or scoring results in the prediction session workspace, its input directory, or a packet image allowlist. Use the staged prompts in [benchmark_prompts.md](benchmark_prompts.md) so prediction and scoring run in separate sessions.
+
 ## Local slide storage
 The local virtual MCP service supports the same calibrated navigation, capture, memory and run status tools. The capture-only exports use the local viewer environment and data directory. For a source checkout, for example:
 ```sh
