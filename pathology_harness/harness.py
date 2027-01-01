@@ -14,6 +14,8 @@ else:
     import skills
 
 
+BENCHMARK_BANNER = "MODE: BENCHMARK — prediction is input-only; prior artifacts, references, and scoring files are protected."
+
 HARD_STOPS = """
 ## Harness Compliance — Hard Stops
 These rules override any task request, convenience, deadline, or apparent tool/runtime failure.
@@ -343,7 +345,7 @@ replicates. Run the isolated pathology worker and verify its original result
 before review. Use a fresh input-only prediction session for each replicate.
 Keep all ground truth, references, feedback, prior predictions, prior runs and
 prior outputs outside prediction inputs and outside every agent-accessible path;
-before each session run `python3 pathology_harness/scripts/pathology_isolation.py check --path AGENT_PATH` and quarantine anything found with `quarantine --workspace AGENT_PATH --archive ARCHIVE --apply`. Use the staged prompts in
+before each session run `python3 pathology_harness/scripts/pathology_isolation.py check --path AGENT_PATH` and quarantine anything found with `quarantine --workspace AGENT_PATH --apply` (the default archive is coordinator-owned `~/.microworld/prior-artifacts`, overridable with `MICROWORLD_PRIOR_ARTIFACT_ARCHIVE`; every benchmark sandbox denies it). Use the staged prompts in
 `pathology_harness/benchmark_prompts.md`: prediction sessions must not receive
 ground truth, annotations, references or scoring files. Audit the sealed study
 before releasing references for scoring in a separate session or process.
@@ -391,6 +393,7 @@ def route(query="", *, source=None, tasks=(), benchmark=False):
 def instructions(tree):
     sections = [HARD_STOPS, POLICY, GUARDRAILS]
     if tree["benchmark"]:
+        sections = [BENCHMARK_BANNER, *sections]
         sections.append(BENCHMARK)
     if tree["source"] == "physical":
         sections.append(PHYSICAL)

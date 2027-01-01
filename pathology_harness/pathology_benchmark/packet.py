@@ -76,6 +76,8 @@ def validate_packet(packet, *, manual=True):
 
 
 def protected_paths(packet):
+    from pathology_isolation import archive_path
+
     home = Path.home()
     # These are private even when the user stores the reference elsewhere.
     standard = [home / ".codex" / name for name in (
@@ -83,7 +85,7 @@ def protected_paths(packet):
         "memories", "skills", "plugins", "AGENTS.md", "AGENTS.override.md",
     )]
     standard += [home / ".agents", home / ".ssh", home / "OpenMHS", home / "OpenMHS-Workspace",
-                 Path(__file__).resolve().parents[2]]
+                 Path(__file__).resolve().parents[2], archive_path()]
     return sorted({path.resolve() for path in [*standard, *map(Path, packet["protected_paths"])]})
 
 
@@ -228,8 +230,11 @@ def predict(root, run, assets, codex, execute=run_codex):
                                capture_output=True, text=True, timeout=20, check=False)
         need(login.returncode == 0 and "logged in using chatgpt" in (login.stdout + login.stderr).casefold(),
              "The local Codex CLI needs its existing ChatGPT sign-in; use codex login once on the coordinator")
-    paths = sorted(set(protected_paths(packet)) | {root.resolve(), assets.resolve(), *pair_paths})
-    withheld = [Path(path).resolve() for path in packet["protected_paths"]]
+    from pathology_isolation import archive_path
+
+    protected = protected_paths(packet)
+    paths = sorted(set(protected) | {root.resolve(), assets.resolve(), *pair_paths})
+    withheld = [Path(path).resolve() for path in [*packet["protected_paths"], str(archive_path())]]
     need(not any(codex.is_relative_to(path) for path in paths), "Install Codex outside the protected input locations")
     directory.mkdir(mode=0o700)
     viewed, threads = [], []

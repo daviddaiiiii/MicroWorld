@@ -1,5 +1,6 @@
 """Verify the image allowlist, viewing budget, and reference holdback."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -89,6 +90,14 @@ class ManualPacketTests(unittest.TestCase):
                 packet.stage_image(self.base, {"path": "holdout/reference.json", "sha256": "anything"},
                                    self.base / "delivered.png", [self.reference.parent])
             receipt.assert_not_called()
+
+    def test_canonical_prior_artifact_archive_is_always_protected(self):
+        archive = self.base / "coordinator_archive"
+        with patch.dict(os.environ, {"MICROWORLD_PRIOR_ARTIFACT_ARCHIVE": str(archive)}):
+            paths = packet.protected_paths(self.plan["agent_only_packet"])
+            self.assertIn(archive.resolve(), paths)
+            profile = packet.sandbox_profile(paths)
+            self.assertIn(f'(deny file-read* file-write* (subpath {json.dumps(str(archive.resolve()))}))', profile)
 
     def test_grouped_runner_protects_the_entire_checkout(self):
         repository = Path(__file__).resolve().parents[1]

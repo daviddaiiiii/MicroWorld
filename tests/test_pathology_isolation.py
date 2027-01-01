@@ -1,9 +1,11 @@
 """Prior artifacts must stay outside agent-accessible and prediction-input paths."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pathology_harness" / "scripts"))
 import pathology_isolation as isolation
@@ -24,6 +26,23 @@ class IsolationTests(unittest.TestCase):
         result = isolation.check_paths([self.workspace])
         self.assertEqual(result["status"], "CLEAN")
         self.assertEqual(isolation.find_prior_artifacts(self.workspace), [])
+
+    def test_single_default_archive_is_coordinator_owned_and_configurable(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(isolation.ARCHIVE_ENV, None)
+            with patch.object(isolation.Path, "home", return_value=self.base / "home"):
+                self.assertEqual(isolation.archive_path(), (self.base / "home" / ".microworld" / "prior-artifacts").resolve())
+        with patch.dict(os.environ, {isolation.ARCHIVE_ENV: str(self.archive)}):
+            self.assertEqual(isolation.archive_path(), self.archive.resolve())
+            (self.workspace / "ground_truth.json").write_text("{}")
+            dry = isolation.quarantine(self.workspace)
+            self.assertEqual(dry["archive"], str(self.archive.resolve()))
+            self.assertEqual(dry["status"], "DRY_RUN")
+            moved = isolation.quarantine(self.workspace, apply=True)
+            self.assertEqual(moved["status"], "QUARANTINED")
+            self.assertTrue((self.archive / "ground_truth.json").exists())
+            self.assertTrue(isolation.archive_contains(self.archive / "ground_truth.json"))
+            self.assertFalse(isolation.archive_contains(self.workspace / "roi01.png"))
 
     def test_prior_artifacts_are_detected_and_quarantined_outside_workspace(self):
         (self.workspace / "roi01.png").write_bytes(b"pixels")

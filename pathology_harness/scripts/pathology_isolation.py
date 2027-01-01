@@ -3,8 +3,10 @@
 
 The coordinator runs this helper before a prediction session. `check` reports any
 matching artifact in a path. `quarantine` lists matching entries (dry-run by
-default) and, with `--apply`, moves them into an archive directory that must be
-outside the agent-accessible workspace. Nothing is deleted.
+default) and, with `--apply`, moves them into the single coordinator-owned
+archive directory (default: ~/.microworld/prior-artifacts, overridable with
+MICROWORLD_PRIOR_ARTIFACT_ARCHIVE) that must be outside the agent-accessible
+workspace. Nothing is deleted. Benchmark sandboxes always deny this archive.
 """
 
 from __future__ import annotations
@@ -29,6 +31,22 @@ PRIOR_ARTIFACT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 IGNORED = {".DS_Store"}
+ARCHIVE_ENV = "MICROWORLD_PRIOR_ARTIFACT_ARCHIVE"
+
+
+def archive_path():
+    """Return the single coordinator-owned prior-artifact archive path."""
+    configured = os.environ.get(ARCHIVE_ENV)
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return (Path.home() / ".microworld" / "prior-artifacts").resolve()
+
+
+def archive_contains(path):
+    """Return True when path is the archive or inside it."""
+    candidate = Path(path).expanduser().resolve()
+    archive = archive_path()
+    return candidate == archive or candidate.is_relative_to(archive)
 
 
 def artifact_match(relative: Path):
@@ -89,9 +107,9 @@ def check_paths(paths):
     return {"status": "CLEAN", "checked": [str(Path(path)) for path in paths], "artifacts": []}
 
 
-def quarantine(workspace, archive, *, apply=False):
+def quarantine(workspace, archive=None, *, apply=False):
     workspace = Path(workspace).resolve()
-    archive = Path(archive).resolve()
+    archive = Path(archive).resolve() if archive is not None else archive_path()
     if not workspace.exists():
         raise ValueError(f"Workspace does not exist: {workspace}")
     if workspace.is_file():
@@ -139,7 +157,8 @@ def main(argv=None):
     check.add_argument("--path", type=Path, action="append", required=True)
     move = commands.add_parser("quarantine", help="Move prior artifacts to a coordinator-only archive")
     move.add_argument("--workspace", type=Path, required=True)
-    move.add_argument("--archive", type=Path, required=True)
+    move.add_argument("--archive", type=Path, default=None,
+                      help="Coordinator archive (default: MICROWORLD_PRIOR_ARTIFACT_ARCHIVE or ~/.microworld/prior-artifacts)")
     move.add_argument("--apply", action="store_true", help="Actually move files; default is a dry run")
     args = parser.parse_args(argv)
     try:

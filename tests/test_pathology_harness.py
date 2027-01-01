@@ -52,6 +52,9 @@ class HarnessTests(unittest.TestCase):
             self.assertIn("No ad-hoc replacement workflows", text)
         self.assertIn("pathology_harness/benchmark_prompts.md", guide)
         self.assertIn("pathology_isolation.py", guide)
+        self.assertIn("MODE: BENCHMARK — prediction is input-only; prior artifacts, references, and scoring files are protected.",
+                      guide)
+        self.assertNotIn("MODE: BENCHMARK", harness.instructions(harness.route("virtual gland segmentation")))
         self.assertTrue((ROOT / "pathology_harness/benchmark_prompts.md").is_file())
         self.assertIn("Prompt 1 — Prediction workflow", (ROOT / "pathology_harness/benchmark_prompts.md").read_text())
         self.assertIn("MODE: BENCHMARK — prediction is input-only; prior artifacts, references, and scoring files are protected.",

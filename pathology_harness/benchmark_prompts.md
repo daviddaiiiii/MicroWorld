@@ -7,8 +7,12 @@ coordinator quarantines those artifacts outside the prediction workspace:
 
 ```sh
 python3 pathology_harness/scripts/pathology_isolation.py check --path AGENT_WORKSPACE --path INPUT_DIR
-python3 pathology_harness/scripts/pathology_isolation.py quarantine --workspace AGENT_WORKSPACE --archive COORDINATOR_ARCHIVE --apply
+python3 pathology_harness/scripts/pathology_isolation.py quarantine --workspace AGENT_WORKSPACE --apply
 ```
+
+The quarantine destination is the single coordinator-owned archive at
+`~/.microworld/prior-artifacts` (override with `MICROWORLD_PRIOR_ARTIFACT_ARCHIVE`).
+Every benchmark sandbox automatically denies reads and writes to that archive.
 
 ## Prompt 1 — Prediction workflow (send to the agent)
 
