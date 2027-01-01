@@ -28,7 +28,8 @@ def release_files():
     names = set(UTILITIES)
     harness = ROOT / 'pathology_harness'
     for pattern in ('scripts/pathology_*.py', 'skills.py', 'skills/*/SKILL.md', 'data_catalog/*.json',
-                    'data_catalog/README.md', 'CURRENT_CASE.template.md', 'model_catalog.md',
+                    'data_catalog/acquisitions/*.json', 'data_catalog/README.md',
+                    'CURRENT_CASE.template.md', 'model_catalog.md',
                     'virtual_scanning.md', 'microworld.md', 'pathology_benchmark/*.py',
                     'pathology_benchmark/*.mjs'):
         names.update(str(path.relative_to(ROOT)) for path in harness.glob(pattern)

@@ -80,6 +80,55 @@ class HarnessTests(unittest.TestCase):
                 build_catalog.build(db, directory)
             self.assertEqual(build_catalog.search(db, "grade"), [record])
 
+    def test_catalog_acquisition_check_and_fetch(self):
+        files = {"data/a.txt": b"alpha", "data/sub/b.bin": b"beta"}
+        tree = {path: {"size": len(data), "sha": build_catalog._git_blob_sha(data)}
+                for path, data in files.items()}
+        record = {"name": "Synthetic", "acquisition": {
+            "kind": "github-tree", "provider": "GitHub", "repo": "example/data",
+            "commit": "a" * 40, "destination": "dataset/repo", "paths": ["data/"]}}
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(build_catalog, "_github_tree", return_value=tree):
+            report = build_catalog.check_or_fetch(record, folder)
+            self.assertFalse(report["verified"])
+            self.assertEqual(report["expected_files"], 2)
+            self.assertEqual(report["missing"], sorted(files))
+            self.assertEqual(report["failed"], [])
+            root = Path(folder) / "dataset" / "repo"
+            (root / "data").mkdir(parents=True)
+            (root / "data/a.txt").write_bytes(files["data/a.txt"])
+            (root / "data/sub").mkdir()
+            (root / "data/sub/b.bin").write_bytes(b"corrupt")
+            report = build_catalog.check_or_fetch(record, folder)
+            self.assertEqual(report["verified_files"], 1)
+            self.assertEqual(report["missing"], ["data/sub/b.bin"])
+            downloaded = []
+            def download(repo, commit, item, destination):
+                downloaded.append((repo, commit, item["path"]))
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(files[item["path"]])
+                return item["size"]
+            with patch.object(build_catalog, "_download_github_file", side_effect=download):
+                report = build_catalog.check_or_fetch(record, folder, fetch=True)
+            self.assertTrue(report["verified"])
+            self.assertEqual(report["verified_files"], 2)
+            self.assertEqual(report["downloaded_files"], 1)
+            self.assertEqual(downloaded, [("example/data", "a" * 40, "data/sub/b.bin")])
+            self.assertEqual((root / "data/sub/b.bin").read_bytes(), files["data/sub/b.bin"])
+            self.assertEqual((root / "data/a.txt").read_bytes(), files["data/a.txt"])
+
+    def test_catalog_acquisition_rejects_unsafe_recipes(self):
+        base = {"name": "Synthetic", "schema": {"unit": "tiles"}, "source": "s", "access": "a",
+                "license": "l", "split_notes": "n", "description": "d", "tissue": "breast",
+                "stain": "H&E", "acquisition": {
+                    "kind": "github-tree", "provider": "GitHub", "repo": "example/data",
+                    "commit": "a" * 40, "destination": "dataset/repo", "paths": ["data/"]}}
+        for change in ({"commit": "main"}, {"destination": "../escape"},
+                       {"paths": []}, {"kind": "archive"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                build_catalog._validate_acquisition({**base, "acquisition": {
+                    **base["acquisition"], **change}})
+
 
 class BlindedTests(unittest.TestCase):
     def setUp(self):

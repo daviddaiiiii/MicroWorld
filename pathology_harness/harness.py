@@ -204,7 +204,7 @@ The gate returns `WAITING_ADAPTED_CHECKPOINT_DECISION` after the fitted checkpoi
 READINESS = """
 ## Scale and calibration
 Trace effective MPP on both axes from the source through capture, export, crop, and resize to the model tensor. Upsampling cannot recover detail. When using an objective-matched model on a higher-objective physical field, retain the native image and record the area-interpolated downsampling factor (`model_objective / actual_objective`). Record the physical field of view and account for padding separately. For anatomy that depends on containment, adjacency, or crossing a boundary, check that the labels encode the relationship and that the model sees both the boundary and its surrounding context. An absence claim requires a compatible endpoint, adequate coverage, and a validated decision rule. Use an uncertainty or abstention policy where needed.
-If direct transfer leaves a gap, identify the missing supervision or checkpoint. When choosing data or adapting a model, carry the user's dataset directions in the agent prompt and record the sources and split roles actually used. Check the data license, annotation meaning, domain, and patient or slide overlap. Define label mappings, keep calibration and held-out evaluation separate, and record training provenance and available validation. Treat target annotations used for model selection, tuning, or review as development evidence.
+If direct transfer leaves a gap, identify the missing supervision or checkpoint. When choosing data or adapting a model, carry the user's dataset directions in the agent prompt and record the sources and split roles actually used. Check the data license, annotation meaning, domain, and patient or slide overlap. Define label mappings, keep calibration and held-out evaluation separate, and record training provenance and available validation. Treat target annotations used for model selection, tuning, or review as development evidence. Before training on a catalog dataset, run `build_catalog.py --check` or `--fetch` with the dataset root and retain its hash-bound verification report; treat missing files as an actionable acquisition step, not an automatic data gap.
 **Calibration and improvement**:For a new or adapted decision rule, define the coverage or sensitivity target and false-positive budget before fitting. Include target-negative cases and relevant look-alikes in patient-disjoint calibration. Sweep cutoffs with the final postprocessing and aggregation, then freeze the chosen cutoff before testing. Record sample support, cutoff and operator, false-positive tradeoffs, and any exploratory fallback. Use probability language when calibration supports it. Before repeating a poor result, inspect prior evidence for failures in coverage, scale, preprocessing, output labels, supervision, calibration, or scoring. Compare the proposed change with the preserved baseline on appropriate development cases and use fresh held-out cases to assess improvement. Record the change, comparison cohort, metric, and stopping rule.
 
 ---
@@ -279,7 +279,15 @@ Search data_catalog first for the target organ and each requested label and boun
 not only the evaluation dataset. Record every relevant candidate in the selection's
 `data_catalog_review`; document in `organ_specific_review` why each
 training-eligible target-organ dataset was accepted or rejected, even when
-retaining native weights. If a suitable
+retaining native weights. **Do not refuse or downgrade a route merely because a
+catalog dataset is absent from one local directory.** Check its catalog
+`acquisition` recipe, then run
+`python3 pathology_harness/build_catalog.py --check --dataset "NAME" --data-root ROOT`
+and `--fetch` when files are missing so the pinned primary source is downloaded
+and hash-verified. Record the acquisition report with the selection evidence.
+When no acquisition recipe exists, search the primary publisher and official
+source immediately; record the access/license and verification result, and ask
+the user only if access is restricted or ambiguous. If a suitable
 dataset is missing or its annotations, scale or eligibility are insufficient,
 search online for additional datasets using primary publisher documentation.
 Check access, license, patient independence, exclusions and annotation semantics.
