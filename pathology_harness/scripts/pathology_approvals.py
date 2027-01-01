@@ -25,6 +25,7 @@ from pathology_evidence import GateError, digest, need, text
 
 APPROVAL_STAGES = (
     "selection_decision",
+    "prior_artifact_decision",
     "checkpoint_decision",
     "approval",
     "adaptation_decision",
@@ -34,6 +35,8 @@ DECISION_TERMS = {
     "approve": "APPROVE",
     "stop": "STOP",
     "proceed_with_adaptation": "PROCEED_WITH_ADAPTATION",
+    "allow_prior_artifacts": "ALLOW_PRIOR_ARTIFACTS",
+    "exclude_prior_artifacts": "EXCLUDE_PRIOR_ARTIFACTS",
     "use_existing": "USE_EXISTING",
     "decline_adaptation_and_use_existing": "DECLINE_ADAPTATION_AND_USE_EXISTING",
     "keep_searching": "KEEP_SEARCHING",
@@ -42,6 +45,11 @@ DECISION_TERMS = {
 DECISION_LABELS = {
     ("selection_decision", "approve"): "Approve selection",
     ("selection_decision", "stop"): "Stop or revise selection",
+    ("prior_artifact_decision", "allow_prior_artifacts"):
+        "Allow use of reported prior artifact(s)",
+    ("prior_artifact_decision", "exclude_prior_artifacts"):
+        "Continue without using reported prior artifact(s)",
+    ("prior_artifact_decision", "stop"): "Stop",
     ("checkpoint_decision", "use_existing"): "Use existing checkpoint",
     ("checkpoint_decision", "research"): "Investigate adaptation",
     ("checkpoint_decision", "stop"): "Stop",
@@ -100,6 +108,24 @@ def _pending_options(events):
                 {"stage": "selection_decision", "decision": "stop"},
             ],
         )
+    if events["selection_decision"].get("decision") != "approve":
+        return None, []
+    if "prior_artifact_decision" not in events:
+        declared = ((events["selection"].get("prior_artifacts") or {}).get("items") or [])
+        reported = events.get("prior_artifact")
+        if reported is not None or declared:
+            context = {
+                "selection_sha256": digest(events["selection"]),
+                "prior_artifact_sha256": digest(reported if reported is not None else declared),
+            }
+            return (
+                context,
+                [
+                    {"stage": "prior_artifact_decision", "decision": "allow_prior_artifacts"},
+                    {"stage": "prior_artifact_decision", "decision": "exclude_prior_artifacts"},
+                    {"stage": "prior_artifact_decision", "decision": "stop"},
+                ],
+            )
     if "proposal" in events and "adaptation_decision" not in events and "approval" not in events:
         proposal, checkpoint = events["proposal"], events["checkpoint"]
         options = []
@@ -139,16 +165,35 @@ def _pending_options(events):
 def _approval_hashes(events):
     selection = events.get("selection")
     proposal = events.get("proposal")
+    prior_artifact = events.get("prior_artifact")
     checkpoint = events.get("adapted_checkpoint") or events.get("checkpoint")
     hashes = {}
     if selection is not None:
         hashes["selection_sha256"] = digest(selection)
+    if prior_artifact is not None:
+        hashes["prior_artifact_sha256"] = digest(prior_artifact)
     if proposal is not None:
         hashes["proposal_sha256"] = digest(proposal)
     if checkpoint is not None:
         hashes["checkpoint_record_sha256"] = digest(checkpoint)
         hashes["checkpoint_sha256"] = checkpoint.get("sha256") or digest(checkpoint)
     return hashes
+
+
+def _prior_artifact_notice(events):
+    selection = events.get("selection") or {}
+    declared = list((selection.get("prior_artifacts") or {}).get("items") or [])
+    reported = events.get("prior_artifact")
+    items = ([reported] if reported is not None else []) + declared
+    if not items:
+        return ""
+    lines = ["Reported prior artifacts (metadata only; not yet authorized for use):"]
+    for item in items:
+        lines.append(
+            f"- {item['kind']} at {item['location']}: {item['description']}. "
+            f"Trained on / provenance: {item['provenance']}. Intended use: {item['intended_use']}."
+        )
+    return "\n".join(lines)
 
 
 def pending_request(events, route_head=None):
@@ -199,8 +244,10 @@ def pending_request(events, route_head=None):
     )
     code = request_id[:12]
     if current:
+        notice = _prior_artifact_notice(events)
         prompt = (
             f"Approval request {code}\n"
+            + (notice + "\n" if notice else "")
             + "\n".join(option["prompt_line"] for option in out_options)
             + "\nReply with only the option number (for example: 1)."
         )

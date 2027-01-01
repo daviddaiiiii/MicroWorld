@@ -19,8 +19,8 @@ UTILITIES = {
     'pathology_harness/benchmark_sessions.py',
 }
 APPROVAL_COMMANDS = {
-    'decide-selection', 'decide-checkpoint', 'decide-adaptation',
-    'decide-adapted-checkpoint', 'authorize-adaptation',
+    'decide-selection', 'decide-prior-artifact', 'decide-checkpoint',
+    'decide-adaptation', 'decide-adapted-checkpoint', 'authorize-adaptation',
 }
 
 

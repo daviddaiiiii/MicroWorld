@@ -172,6 +172,8 @@ def main(argv=None):
     for name, help_text in (
         ("select-method", "Record independent method requirements before discovery"),
         ("decide-selection", "Record the user decision on the proposed model and complete label inventory"),
+        ("report-prior-artifact", "Report an existing checkpoint, prior run, report or prediction and stop for user review"),
+        ("decide-prior-artifact", "Record the user decision on using or excluding reported prior artifacts"),
         ("discover-checkpoint", "Authorize and optionally run checkpoint discovery"),
         ("record-checkpoint", "Record the checked checkpoint or why it falls short"),
         (
@@ -192,10 +194,11 @@ def main(argv=None):
         command.add_argument("--run-dir", type=Path, required=True)
         if name == "select-method":
             command.add_argument("--request", type=Path, required=True)
-        if name in ("select-method", "record-checkpoint", "propose-adaptation", "record-adapted-checkpoint"):
+        if name in ("select-method", "record-checkpoint", "propose-adaptation", "record-adapted-checkpoint", "report-prior-artifact"):
             command.add_argument("--record", type=Path, required=True)
         decisions = {
             "decide-selection": ["approve", "stop"],
+            "decide-prior-artifact": ["allow_prior_artifacts", "exclude_prior_artifacts", "stop"],
             "decide-checkpoint": ["use_existing", "research", "stop"],
             "decide-adaptation": [
                 "use_existing",
@@ -276,10 +279,13 @@ def main(argv=None):
             if lookup:
                 print(json.dumps(result), file=sys.stderr, flush=True)
                 return subprocess.run(lookup, check=False).returncode
+        elif a.command == "report-prior-artifact":
+            result = record_method_route(a.run_dir, "prior_artifact", read(a.record))
         elif a.command == "record-checkpoint":
             result = record_method_route(a.run_dir, "checkpoint", read(a.record))
         elif a.command in (
             "decide-selection",
+            "decide-prior-artifact",
             "decide-checkpoint",
             "decide-adaptation",
             "decide-adapted-checkpoint",
@@ -290,6 +296,7 @@ def main(argv=None):
             )
             stage = {
                 "decide-selection": "selection_decision",
+                "decide-prior-artifact": "prior_artifact_decision",
                 "decide-checkpoint": "checkpoint_decision",
                 "decide-adaptation": "adaptation_decision",
                 "decide-adapted-checkpoint": "adapted_decision",

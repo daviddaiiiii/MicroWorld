@@ -81,6 +81,15 @@ def selection_fixture(plan, request=None):
              target_labels={entry['id']:entry.get('output_label',entry['id']) for entry in plan['endpoints']},
              target_organ=organ, target_stain='H&E', starting_weights='Synthetic weights',
              task_head='Synthetic head', adaptation_route='Direct target-specific adaptation if needed',
+             request_scope={
+                 'task_request_defines': 'scope_only',
+                 'method_family_authorized': False,
+                 'checkpoint_authorized': False,
+                 'adaptation_route_authorized': False,
+                 'execution_authorized': False,
+             },
+             gate_policy='all_gates_required',
+             prior_artifacts={'found': False, 'items': []},
              data_catalog_review=review)
 
 def select_fixture(root, plan):
@@ -544,7 +553,7 @@ class MethodRoutingTests(unittest.TestCase):
             rationale='BC-MultiSet access and license are unverified, so retain native weights for this run.')
         result = g.record_method_route(self.root, 'selection', selection)
         self.assertEqual(result['status'], 'WAITING_SELECTION_APPROVAL')
-        self.assertEqual(result['selection']['route_version'], 6)
+        self.assertEqual(result['selection']['route_version'], 7)
 
     def test_broad_checkpoint_requires_adaptation_research_and_user_fallback(self):
         self.plan['purpose']='baseline'
@@ -764,6 +773,120 @@ class MethodRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(g.GateError, 'independently selected method route'):
             g.check(self.root, self.registry)
 
+
+
+class RequestGateTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.registry = self.root / 'registry.jsonl'
+        self.registry.touch()
+        self.plan, _ = fixture(self.root, self.registry)
+        (self.root / g.METHOD_ROUTE).unlink()
+        (self.root / 'method_plan.frozen.json').unlink()
+
+    def cli(self, command, *args):
+        return subprocess.run(
+            [sys.executable, str(Path(g.__file__).resolve()), command,
+             '--run-dir', str(self.root), *args], capture_output=True, text=True)
+
+    def test_selection_requires_request_boundary_gate_policy_and_prior_artifact_disclosure(self):
+        for field, message in (
+            ('request_scope', 'defines scope only'),
+            ('gate_policy', 'all_gates_required'),
+            ('prior_artifacts', 'prior_artifacts'),
+        ):
+            with self.subTest(field=field):
+                selection = selection_fixture(self.plan)
+                selection.pop(field)
+                with self.assertRaisesRegex(g.GateError, message):
+                    _real_record_method_route(self.root, 'selection', selection)
+        selection = selection_fixture(self.plan)
+        selection['request_scope'] = {
+            **selection['request_scope'], 'execution_authorized': True,
+        }
+        with self.assertRaisesRegex(g.GateError, 'does not authorize'):
+            _real_record_method_route(self.root, 'selection', selection)
+        selection = selection_fixture(self.plan)
+        selection['prior_artifacts'] = {'found': True, 'items': []}
+        with self.assertRaisesRegex(g.GateError, 'must match'):
+            _real_record_method_route(self.root, 'selection', selection)
+
+    def test_declared_prior_artifact_is_reported_and_needs_user_decision_before_discovery(self):
+        selection = selection_fixture(self.plan)
+        selection['prior_artifacts'] = {
+            'found': True,
+            'items': [{
+                'kind': 'checkpoint',
+                'location': '/prior/slide1/dense_heads.pt',
+                'description': 'Existing dense segmentation head',
+                'provenance': 'Trained on GZMH-GLAND and Bordet ILC, not TIGER',
+                'intended_use': 'Possible reuse for healthy glands and in-situ tumor',
+            }],
+        }
+        result = g.record_method_route(self.root, 'selection', selection)
+        self.assertEqual(result['status'], 'WAITING_SELECTION_APPROVAL')
+        prompt = result['approval_request']['prompt']
+        self.assertIn('/prior/slide1/dense_heads.pt', prompt)
+        self.assertIn('Trained on GZMH-GLAND and Bordet ILC, not TIGER', prompt)
+        result = g.record_method_route(
+            self.root, 'selection_decision', {'decision': 'approve'}
+        )
+        self.assertEqual(result['status'], 'WAITING_PRIOR_ARTIFACT_DECISION')
+        self.assertEqual(result['decision_options'], [
+            'Allow use of reported prior artifact(s)',
+            'Continue without using reported prior artifact(s)',
+            'Stop',
+        ])
+        self.assertIn('Existing dense segmentation head', result['approval_request']['prompt'])
+        marker = self.root / 'prior-discovery-ran'
+        command = ('--', sys.executable, '-c',
+                   f'from pathlib import Path; Path({str(marker)!r}).touch()')
+        denied = self.cli('discover-checkpoint', *command)
+        self.assertEqual(denied.returncode, 1)
+        self.assertIn('WAITING_PRIOR_ARTIFACT_DECISION', denied.stdout + denied.stderr)
+        self.assertFalse(marker.exists())
+        result = g.record_method_route(
+            self.root, 'prior_artifact_decision',
+            {'decision': 'exclude_prior_artifacts'},
+        )
+        self.assertEqual(result['status'], 'CHECKPOINT_DISCOVERY_READY')
+        allowed = self.cli('discover-checkpoint', *command)
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertTrue(marker.is_file())
+
+    def test_unexpected_prior_artifact_stops_route_until_user_decides(self):
+        select_fixture(self.root, self.plan)
+        report = {
+            'kind': 'report',
+            'location': '/prior/slide1/gland-report.md',
+            'description': 'Prior segmentation report with metrics',
+            'provenance': 'Generated by the earlier dense-head checkpoint',
+            'intended_use': 'Reference only; target annotations remain held out',
+        }
+        evidence(self.root, 'prior_artifact.json', report)
+        response = self.cli(
+            'report-prior-artifact', '--record', str(self.root / 'prior_artifact.json')
+        )
+        self.assertEqual(response.returncode, 0, response.stderr)
+        result = json.loads(response.stdout)
+        self.assertEqual(result['status'], 'WAITING_PRIOR_ARTIFACT_DECISION')
+        self.assertEqual(result['prior_artifacts'], [report])
+        marker = self.root / 'unexpected-discovery-ran'
+        command = ('--', sys.executable, '-c',
+                   f'from pathlib import Path; Path({str(marker)!r}).touch()')
+        denied = self.cli('discover-checkpoint', *command)
+        self.assertEqual(denied.returncode, 1)
+        self.assertFalse(marker.exists())
+        result = g.record_method_route(
+            self.root, 'prior_artifact_decision',
+            {'decision': 'allow_prior_artifacts'},
+        )
+        self.assertEqual(result['status'], 'CHECKPOINT_DISCOVERY_READY')
+        allowed = self.cli('discover-checkpoint', *command)
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertTrue(marker.is_file())
 
 
 class UserApprovalSecurityTests(unittest.TestCase):

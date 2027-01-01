@@ -70,10 +70,13 @@ def task_intake(request, *, legacy=False):
         ))
         full_review = region_proposal and (full_requested or not model_only)
     next_action = ('Declare every requested label in required_labels and record an independently supported model '
-                   'and proposed method. Present the complete label inventory and obtain user approval before '
-                   'checkpoint discovery. Review every label against the checkpoint, including target tissue, '
-                   'geometry and validation. Present the checkpoint or adaptation choices and record the user '
-                   'decision before fitting or acquiring model inputs.')
+                   'and proposed method. Record request_scope (task request defines scope only), gate_policy '
+                   '(all_gates_required) and any prior_artifacts found. Present the complete label inventory, '
+                   'method and prior-artifact disclosure, then stop at WAITING_SELECTION_APPROVAL and wait for '
+                   'the user decision. Do not inspect specimen pixels, checkpoint inventories, prior runs, reports, '
+                   'predictions or caches before that decision. Review every label against the checkpoint, including '
+                   'target tissue, geometry and validation. Present the checkpoint or adaptation choices and record '
+                   'the user decision before fitting or acquiring model inputs.')
     if region_proposal:
         next_action += ' Freeze the region-proposal plan and verify the worker score raster, mask, and mask overlay.'
     if full_review:
@@ -82,6 +85,16 @@ def task_intake(request, *, legacy=False):
             'task_type':request['task_type'], 'source_kind':request['source_kind'],
             'source_digest':request['source_digest'], 'query':request['query'],
             'required_labels':required_labels,
+            'request_scope_only':True,
+            'harness_gates_required':True,
+            'preapproval_gate':{
+                'status':'WAITING_USER',
+                'order':['route','task_intake','method_selection_proposal','user_decision'],
+                'allowed_before_approval':['source_metadata','viewer_health','model_and_dataset_documentation'],
+                'prohibited_before_approval':['specimen_pixels','checkpoint_discovery','prior_run_inspection',
+                                              'prior_report_or_prediction_reading','model_input_acquisition',
+                                              'execution'],
+            },
             'region_proposal_required':region_proposal,
             'region_proposal_full_review_required':full_review,
             'agent_visual_region_selection_allowed':False,

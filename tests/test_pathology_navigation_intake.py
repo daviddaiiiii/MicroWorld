@@ -63,5 +63,20 @@ class NavigationIntakeTests(unittest.TestCase):
   self.assertTrue(decision['metadata_only'])
   self.assertTrue(decision['task_intake_required'])
   self.assertFalse(decision['pathology_result_allowed'])
+ def test_intake_stops_before_pixels_checkpoints_and_prior_runs(self):
+  detail={**self.request('assessment'),'required_labels':['healthy glands','in-situ tumor'],
+          'model':'Virchow2','checkpoint':'/prior/dense_heads.pt','workflow':'full_harness'}
+  decision=task_intake(detail)
+  self.assertTrue(decision['request_scope_only'])
+  self.assertTrue(decision['harness_gates_required'])
+  gate=decision['preapproval_gate']
+  self.assertEqual(gate['status'],'WAITING_USER')
+  self.assertEqual(gate['order'],
+                   ['route','task_intake','method_selection_proposal','user_decision'])
+  for action in ('specimen_pixels','checkpoint_discovery','prior_run_inspection',
+                 'prior_report_or_prediction_reading','model_input_acquisition','execution'):
+   self.assertIn(action,gate['prohibited_before_approval'])
+  self.assertIn('WAITING_SELECTION_APPROVAL',decision['next_action'])
+  self.assertIn('prior-artifact disclosure',decision['next_action'])
 
 if __name__=='__main__':unittest.main()

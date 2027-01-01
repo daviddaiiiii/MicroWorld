@@ -33,10 +33,37 @@ from pathology_checkpoints import (
 )
 
 METHOD_ROUTE = "method_route.jsonl"
-ROUTE_VERSION = 6
-STRUCTURED_ROUTE_VERSIONS = (2, 3, 4, 5, 6)
+ROUTE_VERSION = 7
+STRUCTURED_ROUTE_VERSIONS = (2, 3, 4, 5, 6, 7)
 LEGACY_ROUTE_VERSIONS = tuple(version for version in STRUCTURED_ROUTE_VERSIONS if version < ROUTE_VERSION)
 WORKFLOW_RELEASE_ENV = "MICROWORLD_WORKFLOW_RELEASE"
+
+REQUEST_SCOPE = {
+    "task_request_defines": "scope_only",
+    "method_family_authorized": False,
+    "checkpoint_authorized": False,
+    "adaptation_route_authorized": False,
+    "execution_authorized": False,
+}
+GATE_POLICY = "all_gates_required"
+PRIOR_ARTIFACT_KINDS = ("checkpoint", "run", "report", "prediction", "other")
+PRIOR_ARTIFACT_FIELDS = ("kind", "location", "description", "provenance", "intended_use")
+
+
+def validate_prior_artifact_item(item, label="Prior artifact"):
+    need(isinstance(item, dict), f"{label} must be an object")
+    route_fields(item, PRIOR_ARTIFACT_FIELDS)
+    need(item.get("kind") in PRIOR_ARTIFACT_KINDS, f"{label} kind must be one of: {', '.join(PRIOR_ARTIFACT_KINDS)}")
+
+
+def validate_prior_artifacts(record):
+    need(isinstance(record, dict), "Selection must declare prior_artifacts as an object")
+    need(type(record.get("found")) is bool, "Selection prior_artifacts.found must be Boolean")
+    items = record.get("items")
+    need(isinstance(items, list), "Selection prior_artifacts.items must be a list")
+    need(record["found"] == bool(items), "Selection prior_artifacts.found must match its reported items")
+    for item in items:
+        validate_prior_artifact_item(item, "Reported prior artifact")
 
 
 def route_version(events):
@@ -183,6 +210,44 @@ def route_status_legacy(events):
     return "ADAPTATION_AUTHORIZED"
 
 
+def prior_artifact_pending(events):
+    """A reported artifact or selection declaration needs a fresh user decision."""
+    if "selection_decision" not in events:
+        return False
+    if events["selection_decision"].get("decision") != "approve":
+        return False
+    if "prior_artifact_decision" in events:
+        return False
+    if "prior_artifact" in events:
+        return True
+    items = ((events.get("selection") or {}).get("prior_artifacts") or {}).get("items") or []
+    return bool(items)
+
+
+def pending_prior_artifacts(events):
+    if "prior_artifact" in events:
+        return [events["prior_artifact"]]
+    return list(((events.get("selection") or {}).get("prior_artifacts") or {}).get("items") or [])
+
+
+def route_status_v7(events):
+    if "selection" not in events:
+        return "METHOD_SELECTION_REQUIRED"
+    selection_decision = events.get("selection_decision")
+    if selection_decision is None:
+        return "WAITING_SELECTION_APPROVAL"
+    if selection_decision["decision"] == "stop":
+        return "ROUTE_STOPPED"
+    if (
+        "prior_artifact_decision" in events
+        and events["prior_artifact_decision"].get("decision") == "stop"
+    ):
+        return "ROUTE_STOPPED"
+    if prior_artifact_pending(events):
+        return "WAITING_PRIOR_ARTIFACT_DECISION"
+    return route_status_v4(events)
+
+
 def route_status(events):
     version = route_version(events)
     if version == 2:
@@ -191,6 +256,8 @@ def route_status(events):
         return route_status_v3(events)
     if version in (4, 5, 6):
         return route_status_v4(events)
+    if version == 7:
+        return route_status_v7(events)
     return route_status_legacy(events)
 
 
@@ -203,15 +270,24 @@ def expected_route_stage(events):
         "WAITING_USER": "approval",
     }
     version = route_version(events)
-    if version in (3, 4, 5, 6):
-        return {
+    if version in (3, 4, 5, 6, 7):
+        stages = {
             **base,
             "WAITING_SELECTION_APPROVAL": "selection_decision",
+            "WAITING_PRIOR_ARTIFACT_DECISION": "prior_artifact_decision",
             "WAITING_ADAPTATION_DECISION": ("approval", "adaptation_decision"),
             "ADAPTATION_SEARCH_CONTINUES": "proposal",
             "ADAPTATION_AUTHORIZED": ("training_execution", "adapted_checkpoint"),
             "WAITING_ADAPTED_CHECKPOINT_DECISION": "adapted_decision",
-        }.get(route_status(events))
+        }
+        expected = stages.get(route_status(events))
+        if version == 7 and expected is not None and route_status(events) not in (
+            "METHOD_SELECTION_REQUIRED",
+            "WAITING_PRIOR_ARTIFACT_DECISION",
+            "ROUTE_STOPPED",
+        ):
+            return expected + ("prior_artifact",) if isinstance(expected, tuple) else (expected, "prior_artifact")
+        return expected
     if version == 2:
         return {
             **base,
@@ -276,7 +352,7 @@ def validate_route_event(root, events, stage, record, route_head=None, used_turn
                 isinstance(pair, list) and len(pair) == 2 and all(number(v) and v > 0 for v in pair),
                 f"Method route {field} needs a positive X/Y pair",
             )
-        if record.get("route_version") in (3, 4, 5, ROUTE_VERSION):
+        if record.get("route_version") in (3, 4, 5, 6, ROUTE_VERSION):
             route_fields(
                 record, ("target_organ", "target_stain", "starting_weights", "task_head", "adaptation_route")
             )
@@ -303,7 +379,7 @@ def validate_route_event(root, events, stage, record, route_head=None, used_turn
                         record["target_" + key].strip().casefold() == value.strip().casefold(),
                         f"Selected target {key} differs from the task intake",
                     )
-            if record.get("route_version") in (5, ROUTE_VERSION):
+            if record.get("route_version") in (5, 6, ROUTE_VERSION):
                 validate_data_catalog_review(record, request)
         if record.get("route_version") == ROUTE_VERSION:
             need(
@@ -311,12 +387,34 @@ def validate_route_event(root, events, stage, record, route_head=None, used_turn
                 and SHA256_RE.fullmatch(record["workflow_release"]),
                 "Current method routes require a verified workflow_release SHA-256",
             )
+            need(
+                record.get("request_scope") == REQUEST_SCOPE,
+                "Selection must state that the task request defines scope only and does not authorize "
+                "a model family, checkpoint, adaptation route, or execution",
+            )
+            need(
+                record.get("gate_policy") == GATE_POLICY,
+                "Selection must use gate_policy: all_gates_required; no workflow shortcut may bypass the harness gates",
+            )
+            validate_prior_artifacts(record.get("prior_artifacts"))
         elif "workflow_release" in record:
             need(
                 isinstance(record["workflow_release"], str)
                 and SHA256_RE.fullmatch(record["workflow_release"]),
                 "Method route workflow_release must be a verified release SHA-256",
             )
+    if stage == "prior_artifact":
+        need(
+            version is not None and version >= 7,
+            "Prior artifact reports require the current method route",
+        )
+        validate_prior_artifact_item(record)
+    if stage == "prior_artifact_decision":
+        _require_decision_authorization(record, version, stage)
+        need(
+            record.get("decision") in ("allow_prior_artifacts", "exclude_prior_artifacts", "stop"),
+            "Choose whether to allow use of the reported prior artifact(s), exclude them, or stop",
+        )
     if stage == "selection_decision":
         _require_decision_authorization(record, version, stage)
         need(record.get("decision") in ("approve", "stop"), "Approve or stop the selected method")
@@ -513,6 +611,8 @@ def read_route(root, stream):
                 used_turns.add(turn)
         if stage == "proposal" and route_status(events) == "ADAPTATION_SEARCH_CONTINUES":
             events.pop("adaptation_decision")
+        if stage == "prior_artifact":
+            events.pop("prior_artifact_decision", None)
         events[stage] = record
         previous = sha256
     return events, previous
@@ -570,13 +670,25 @@ def record_method_route(root, stage, record):
             current_head = row_sha
             if stage == "proposal" and route_status(events) == "ADAPTATION_SEARCH_CONTINUES":
                 events.pop("adaptation_decision")
+            if stage == "prior_artifact":
+                events.pop("prior_artifact_decision", None)
             events[stage] = record
         result = {"status": route_status(events), "record": METHOD_ROUTE}
         if result["status"] == "WAITING_SELECTION_APPROVAL":
             result.update(
                 selection=events["selection"],
                 decision_options=["Approve selection", "Stop or revise selection"],
-                next_action="Present the complete label inventory, method, tissue, scale, and adaptation route to the user before discovery.",
+                next_action="Present the complete label inventory, method, tissue, scale, prior-artifact disclosure, and adaptation route to the user. Stop here and wait for the user decision; do not inspect specimen pixels, checkpoint inventories, prior runs, reports, predictions, or caches before approval.",
+            )
+        if result["status"] == "WAITING_PRIOR_ARTIFACT_DECISION":
+            result.update(
+                prior_artifacts=pending_prior_artifacts(events),
+                decision_options=[
+                    "Allow use of reported prior artifact(s)",
+                    "Continue without using reported prior artifact(s)",
+                    "Stop",
+                ],
+                next_action="Report what the prior artifact is, what it was trained on or generated from, and how it might be used. Stop and wait for the user decision before reading or using it.",
             )
         if result["status"] == "WAITING_CHECKPOINT_DECISION":
             result.update(
