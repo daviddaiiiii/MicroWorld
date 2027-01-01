@@ -31,8 +31,7 @@ def release_files():
     for pattern in ('scripts/pathology_*.py', 'skills.py', 'skills/*/SKILL.md', 'data_catalog/*.json',
                     'data_catalog/acquisitions/*.json', 'data_catalog/README.md',
                     'CURRENT_CASE.template.md', 'model_catalog.md',
-                    'virtual_scanning.md', 'microworld.md', 'benchmark_prompts.md', 'pathology_benchmark/*.py',
-                    'pathology_benchmark/*.mjs'):
+                    'virtual_scanning.md', 'microworld.md', 'benchmark_prompts.md'):
         names.update(str(path.relative_to(ROOT)) for path in harness.glob(pattern)
                      if path.is_file() and not path.is_symlink() and '.local.' not in path.name)
     names.update('virtual-viewer/' + name for name in (
@@ -231,7 +230,7 @@ def preflight(remote):
     record = remote.preflight()
     revision, _, hashes = release_files()
     # Connectivity and environment checks only. No weights or specimen data.
-    code = '''import hashlib,json,sys,importlib,subprocess,urllib.request
+    code = '''import hashlib,json,os,sys,importlib,subprocess,urllib.request
 from pathlib import Path
 root=Path.cwd(); release=root/RELEASE; expected=HASHES
 runtime={'python':sys.version.split()[0]}
@@ -270,7 +269,8 @@ try:
     results_ready=health.get('application')=='microworld_pathology_results' and health.get('release')==Path(RELEASE).name
 except Exception:
     pass
-print(json.dumps({'registered_analysis_runtime':runtime,'selected_microworld_runtime':selected,'worker_image':trial,'viewer_imports_passed':viewer,'workflow_verified':verified,'results_ready':results_ready}))
+archive=Path(os.environ.get('MICROWORLD_PRIOR_ARTIFACT_ARCHIVE') or (Path.home()/'.microworld'/'prior-artifacts')).expanduser().resolve()
+print(json.dumps({'registered_analysis_runtime':runtime,'selected_microworld_runtime':selected,'worker_image':trial,'viewer_imports_passed':viewer,'workflow_verified':verified,'results_ready':results_ready,'prior_artifact_archive':str(archive),'prior_artifact_archive_exists':archive.is_dir()}))
 '''.replace('RELEASE', repr(str(release_path(revision)))).replace('HASHES', repr(hashes))
     runtime = json.loads(remote.execute(code, timeout=120))
     if runtime.get('workflow_verified') is not True:

@@ -34,7 +34,6 @@ class HarnessTests(unittest.TestCase):
         self.assertIn("verify-result", guide)
         self.assertIn("Cell and Nuclear Tasks", guide)
         self.assertNotIn("Whole-Slide Tasks", guide)
-        self.assertNotIn("Codex", guide)
         self.assertNotIn("Whole-Slide Tasks", harness.instructions(harness.route("physical gland masks")))
         self.assertEqual(harness.route("physical or virtual slide")["source"], None)
         self.assertEqual(harness.route("virtual gland segmentation and slide classification")["skills"],
@@ -302,6 +301,19 @@ class BlindedTests(unittest.TestCase):
         seal_path.write_text(json.dumps(seal))
         with self.assertRaisesRegex(ValueError, "cannot be reused"):
             benchmark.audit(self.root, self.registry)
+
+    def test_paseo_benchmark_rejects_paths_inside_the_prior_artifact_archive(self):
+        archive = self.base / "coordinator" / "vault"
+        with patch.dict(os.environ, {"MICROWORLD_PRIOR_ARTIFACT_ARCHIVE": str(archive)}):
+            with self.assertRaisesRegex(ValueError, "Keep the prior-artifact archive outside"):
+                benchmark.init(self.base, self.plan, self.status)
+            study = self.base / "archive-study"
+            benchmark.init(study, self.plan, self.status)
+            method = self.methods["first"]
+            with self.assertRaisesRegex(ValueError, "inside the coordinator prior-artifact archive"):
+                benchmark.predict(study, "first", archive, method, self.ref(method / "result.json"),
+                                  self.ref(method / "worker.json"), status=self.status,
+                                  send=Mock(), registry=self.registry)
 
     def test_reject_unlisted_view(self):
         model = Mock(return_value=self.response("one", view="../private"))

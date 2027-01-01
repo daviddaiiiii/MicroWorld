@@ -54,11 +54,13 @@ class PathologyServerTests(TestCase):
             self.assertEqual((existing / 'marker').read_text(), 'live viewer')
             release = Path(folder) / pathology_server.release_path(first['release'])
             self.assertTrue((release / 'pathology_harness/scripts/pathology_intake.py').is_file())
-            for name in ('harness.py', 'benchmark_sessions.py', 'skills/cell/SKILL.md',
+            for name in ('harness.py', 'benchmark_sessions.py', 'benchmark_prompts.md', 'skills/cell/SKILL.md',
                          'scripts/pathology_checkpoints.py', 'scripts/pathology_routes.py', 'scripts/pathology_plan.py',
-                         'skills/structure/SKILL.md', 'skills/wsi/SKILL.md', 'data_catalog/datasets.json'):
+                         'scripts/pathology_isolation.py', 'skills/structure/SKILL.md', 'skills/wsi/SKILL.md',
+                         'data_catalog/datasets.json'):
                 self.assertTrue((release / 'pathology_harness' / name).is_file())
             self.assertFalse((release / 'pathology_harness/server.local.md').exists())
+            self.assertFalse((release / 'pathology_harness/pathology_benchmark').exists())
             self.assertTrue((release / 'virtual-viewer/memory_worker.py').is_file())
             (release / 'pathology_harness/scripts/pathology_intake.py').write_text('changed')
             with self.assertRaises(subprocess.CalledProcessError):
@@ -101,6 +103,8 @@ class PathologyServerTests(TestCase):
             result = pathology_server.preflight(remote)
             self.assertIs(result['workflow_verified'], True)
             self.assertEqual(result['release'], release['release'])
+            self.assertTrue(result['prior_artifact_archive'].endswith('.microworld/prior-artifacts'))
+            self.assertIn('prior_artifact_archive_exists', result)
             (Path(folder) / pathology_server.release_path(release['release']) /
              'pathology_harness/scripts/pathology_routes.py').write_text('tampered')
             with self.assertRaisesRegex(ValueError, 'missing or does not match'):

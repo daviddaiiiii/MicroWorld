@@ -6,7 +6,8 @@ matching artifact in a path. `quarantine` lists matching entries (dry-run by
 default) and, with `--apply`, moves them into the single coordinator-owned
 archive directory (default: ~/.microworld/prior-artifacts, overridable with
 MICROWORLD_PRIOR_ARTIFACT_ARCHIVE) that must be outside the agent-accessible
-workspace. Nothing is deleted. Benchmark sandboxes always deny this archive.
+workspace. Nothing is deleted. Paseo benchmark commands reject inputs, outputs and
+workspaces that overlap this archive.
 """
 
 from __future__ import annotations
@@ -47,6 +48,25 @@ def archive_contains(path):
     candidate = Path(path).expanduser().resolve()
     archive = archive_path()
     return candidate == archive or candidate.is_relative_to(archive)
+
+
+def guard_outside_archive(path, label="Path"):
+    """Reject a benchmark input or output that lives in the coordinator archive."""
+    candidate = Path(path).expanduser().resolve()
+    if archive_contains(candidate):
+        raise ValueError(f"{label} is inside the coordinator prior-artifact archive: {candidate}")
+    return candidate
+
+
+def guard_workspace(workspace):
+    """Require the archive to be outside an agent-accessible workspace."""
+    workspace = Path(workspace).expanduser().resolve()
+    archive = archive_path()
+    if workspace == archive or workspace.is_relative_to(archive):
+        raise ValueError("The agent-accessible workspace cannot be inside the prior-artifact archive")
+    if archive.is_relative_to(workspace):
+        raise ValueError("Keep the prior-artifact archive outside the agent-accessible workspace")
+    return {"workspace": str(workspace), "archive": str(archive), "isolated": True}
 
 
 def artifact_match(relative: Path):
@@ -155,6 +175,8 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="Fail if prior artifacts exist in an agent-accessible path")
     check.add_argument("--path", type=Path, action="append", required=True)
+    guard = commands.add_parser("guard", help="Fail if the archive is inside an agent-accessible workspace")
+    guard.add_argument("--workspace", type=Path, required=True)
     move = commands.add_parser("quarantine", help="Move prior artifacts to a coordinator-only archive")
     move.add_argument("--workspace", type=Path, required=True)
     move.add_argument("--archive", type=Path, default=None,
@@ -164,6 +186,8 @@ def main(argv=None):
     try:
         if args.command == "check":
             result = check_paths(args.path)
+        elif args.command == "guard":
+            result = guard_workspace(args.workspace)
         else:
             result = quarantine(args.workspace, args.archive, apply=args.apply)
     except ValueError as exc:

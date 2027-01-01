@@ -54,6 +54,7 @@ from pathology_method_gate import verify_result
 from pathology_plan import require_task_intake
 from pathology_routes import require_method_route
 from pathology_memory import safe, verify_receipt
+from pathology_isolation import guard_outside_archive, guard_workspace
 from pathology_worker_receipt import CURRENT_REVISION
 from pathology_setup import task_intake
 from skills import SCALES, guidance, select
@@ -151,6 +152,8 @@ def validate(plan):
 
 def init(root, plan, status=None):
     validate(plan)
+    guard_workspace(Path.cwd())
+    guard_workspace(root)
     selected = selection(status)
     instructions = [guidance(name) for name in select("", plan["task_scales"])]
     reject_leaks([selected, instructions])
@@ -193,6 +196,9 @@ def method_for(study, run, method_run):
 
 def worker(root, run, method_run, bundle, output, *, cuda=False, image=None, timeout=7200):
     """Launch the existing worker with only its declared adapter and weights."""
+    guard_workspace(Path.cwd())
+    for label, path in (("Method run", method_run), ("Worker bundle", bundle), ("Worker output", output)):
+        guard_outside_archive(path, label)
     study = design(root)
     method = method_for(study, run, method_run)["plan"]
     adapter = receipt(method_run, method["inference_adapter"])
@@ -217,10 +223,10 @@ def worker(root, run, method_run, bundle, output, *, cuda=False, image=None, tim
 def retained(assets, plan, key):
     from PIL import Image
 
-    path = receipt(assets, plan["views"][key])
+    path = guard_outside_archive(receipt(assets, plan["views"][key]), "Benchmark view")
     reject_leaks([str(path), read(path)])
     record = verify_receipt(path, plan["request"]["source_digest"])
-    image_path = safe(path.parent, record["input_file"])
+    image_path = guard_outside_archive(safe(path.parent, record["input_file"]), "Benchmark retained image")
     reject_leaks(str(image_path))
     image = image_path.read_bytes()
     need(hashlib.sha256(image).hexdigest() == record["input_sha256"], "Retained pixels changed")
@@ -290,8 +296,14 @@ def send_input(payload):
 
 def predict(root, run, assets, method_run, prediction, worker_ref, *, status=None,
             send=send_input, registry=DEFAULT_REGISTRY):
+    guard_workspace(Path.cwd())
+    guard_workspace(root)
+    for label, path in (("Benchmark inputs", assets), ("Method run", method_run)):
+        guard_outside_archive(path, label)
     study = design(root)
     plan = study["plan"]
+    for key, spec in plan["views"].items():
+        guard_outside_archive(Path(assets) / spec["path"], f"Benchmark view {key}")
     need(selection(status) == study["selection"], "Paseo selection differs from the frozen study")
     frozen = method_for(study, run, method_run)
     reject_leaks([prediction, worker_ref, str(assets), str(method_run)])
@@ -460,8 +472,10 @@ def main():
             reject_reuse(failed)
             write_new(directory / "sealed.json", failed)
         else:
+            guard_workspace(Path.cwd())
             snapshot = audit(args.root, args.registry)
             if args.command == "release-reference":
+                guard_outside_archive(args.destination, "Scoring destination")
                 need(not args.destination.resolve().is_relative_to(args.root.resolve()),
                      "Scoring must be outside the study")
                 args.destination.mkdir(mode=0o700, exist_ok=False)

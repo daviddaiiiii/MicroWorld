@@ -44,6 +44,17 @@ class IsolationTests(unittest.TestCase):
             self.assertTrue(isolation.archive_contains(self.archive / "ground_truth.json"))
             self.assertFalse(isolation.archive_contains(self.workspace / "roi01.png"))
 
+    def test_archive_must_stay_outside_the_agent_workspace(self):
+        with patch.dict(os.environ, {isolation.ARCHIVE_ENV: str(self.archive)}):
+            self.assertTrue(isolation.guard_workspace(self.workspace)["isolated"])
+            with self.assertRaisesRegex(ValueError, "outside the agent-accessible workspace"):
+                isolation.guard_workspace(self.base)
+            self.archive.mkdir()
+            with self.assertRaisesRegex(ValueError, "cannot be inside"):
+                isolation.guard_workspace(self.archive / "nested")
+            with self.assertRaisesRegex(ValueError, "inside the coordinator"):
+                isolation.guard_outside_archive(self.archive / "ground_truth.json", "Benchmark input")
+
     def test_prior_artifacts_are_detected_and_quarantined_outside_workspace(self):
         (self.workspace / "roi01.png").write_bytes(b"pixels")
         (self.workspace / "ground_truth.json").write_text('{"secret": true}')
