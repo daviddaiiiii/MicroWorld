@@ -1,11 +1,15 @@
 """Hash-bound human approval checks for the pathology method route.
 
 Decision commands must not accept an agent-authored string as proof of user
-approval.  For route version 4, the harness derives a deterministic request
-code from the pending route state, requires a matching user-role message in the
-Paseo transcript, and records that message's identity and digest in the route
-ledger.  Route verification re-checks the binding without needing the
-transcript; only recording a new decision reads the transcript.
+approval.  The harness derives a deterministic request code from the pending
+route state, requires a matching user-role message in the Paseo transcript, and
+records that message's identity and digest in the route ledger.  Historical
+route versions require the request code and limitation terms in the user's
+reply.  Current routes show numbered options and accept a short option number,
+but require the user's reply to follow an assistant message containing the
+pending request code and option details.  Route verification re-checks the
+binding without needing the transcript; only recording a new decision reads the
+transcript.
 """
 
 import hashlib
@@ -153,27 +157,36 @@ def pending_request(events, route_head=None):
     if context is None:
         return None
     route_head = route_head or digest(events)
+    version = events.get("selection", {}).get("route_version", 3)
+    current = version >= 6
     out_options = []
-    for option in options:
+    for index, option in enumerate(options, start=1):
         decision = option["decision"]
         stage = option["stage"]
         limitations = _required_limitations(events, stage, decision)
-        terms = [digest({"route_head_sha256": route_head, "context": context, "stage": stage,
-                         "decision": decision, "accepted_limitations": sorted(limitations)})[:12],
-                 DECISION_TERMS[decision]]
-        terms.extend("ACCEPT:" + endpoint for endpoint in sorted(limitations))
-        out_options.append(
-            {
-                "stage": stage,
-                "decision": decision,
-                "label": DECISION_LABELS[(stage, decision)],
-                "required_terms": terms,
-                "accepted_limitations": sorted(limitations),
-            }
-        )
+        label = DECISION_LABELS[(stage, decision)]
+        item = {
+            "number": index,
+            "stage": stage,
+            "decision": decision,
+            "label": label,
+            "accepted_limitations": sorted(limitations),
+        }
+        if current:
+            prompt_line = f"{index}) {label}"
+            if limitations:
+                prompt_line += " (acknowledges limited/unsupported endpoints: " + ", ".join(sorted(limitations)) + ")"
+            item.update(prompt_line=prompt_line, reply_term=str(index))
+        else:
+            terms = [digest({"route_head_sha256": route_head, "context": context, "stage": stage,
+                             "decision": decision, "accepted_limitations": sorted(limitations)})[:12],
+                     DECISION_TERMS[decision]]
+            terms.extend("ACCEPT:" + endpoint for endpoint in sorted(limitations))
+            item["required_terms"] = terms
+        out_options.append(item)
     request_id = digest(
         {
-            "schema_version": 2,
+            "schema_version": 3 if current else 2,
             "purpose": "microworld-human-approval",
             "route_head_sha256": route_head,
             "hashes": _approval_hashes(events),
@@ -185,6 +198,26 @@ def pending_request(events, route_head=None):
         }
     )
     code = request_id[:12]
+    if current:
+        prompt = (
+            f"Approval request {code}\n"
+            + "\n".join(option["prompt_line"] for option in out_options)
+            + "\nReply with only the option number (for example: 1)."
+        )
+        return {
+            "request_id": request_id,
+            "code": code,
+            "route_head_sha256": route_head,
+            "hashes": _approval_hashes(events),
+            "options": out_options,
+            "prompt": prompt,
+            "instruction": (
+                "Present approval_request.prompt to the user verbatim in an assistant message, with any needed "
+                "plain-language explanation of the limitations. Wait for the user to reply with an option number. "
+                "Then run the matching decision command without --approval; authorization is verified from the "
+                "user-role transcript message following that assistant prompt."
+            ),
+        }
     for option in out_options:
         option["required_terms"][0] = code
     return {
@@ -200,7 +233,6 @@ def pending_request(events, route_head=None):
             "authorization is verified from that user-role transcript message."
         ),
     }
-
 
 def _normalize(value):
     return " ".join(str(value).casefold().split())
@@ -249,8 +281,18 @@ def _paseo_user_messages():
     items = payload.get("items") if isinstance(payload, dict) else payload
     need(isinstance(items, list), "Paseo returned an invalid transcript")
     out = []
+    assistant_id = None
+    assistant_content = None
     for index, item in enumerate(items):
-        if not isinstance(item, dict) or item.get("type") != "user_message":
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "assistant_message":
+            content = item.get("text")
+            if text(content):
+                assistant_id = item.get("messageId")
+                assistant_content = content
+            continue
+        if item.get("type") != "user_message":
             continue
         content = item.get("text")
         if not text(content):
@@ -258,14 +300,22 @@ def _paseo_user_messages():
         ident = item.get("messageId") or item.get("clientMessageId")
         if not text(ident):
             ident = "paseo-user-" + str(index) + "-" + hashlib.sha256(content.encode()).hexdigest()[:12]
-        out.append(
-            {
-                "id": str(ident),
-                "role": "user",
-                "content": content,
-                "source": "paseo_transcript",
-            }
-        )
+        entry = {
+            "id": str(ident),
+            "role": "user",
+            "content": content,
+            "source": "paseo_transcript",
+        }
+        if text(assistant_content):
+            entry.update(
+                preceding_assistant=assistant_content,
+                preceding_assistant_id=(
+                    str(assistant_id)
+                    if text(assistant_id)
+                    else "assistant-" + hashlib.sha256(assistant_content.encode()).hexdigest()[:12]
+                ),
+            )
+        out.append(entry)
     return out
 
 
@@ -297,7 +347,34 @@ def _used_turns(events, used_turn_ids=None):
     return used
 
 
-CURRENT_APPROVAL_SCHEMA = 3
+CURRENT_APPROVAL_SCHEMA = 4
+
+
+def _current_reply_matches(content, option):
+    normalized = _normalize(content).strip(" .!?,;:")
+    if not normalized:
+        return False
+    number = str(option["number"])
+    prefix = (
+        r"(?:i\s+)?(?:(?:would\s+like\s+to\s+)?"
+        r"(?:approve|approved|choose|choice|select|pick|option|go\s+with)\s+)*"
+        r"(?:(?:option|choice|number)\s+)?#?"
+    )
+    if re.fullmatch(prefix + re.escape(number), normalized):
+        return True
+    label = _normalize(option["label"]).strip(" .!?,;:")
+    return normalized in (label, label + " please")
+
+
+def _message_prompt_matches(message, request, option):
+    prompt = message.get("preceding_assistant")
+    if not isinstance(prompt, str) or not prompt.strip():
+        return False
+    if not _contains_terms(prompt, [request["code"]]):
+        return False
+    if not _contains_terms(prompt, [option["label"]]):
+        return False
+    return all(_contains_terms(prompt, [endpoint]) for endpoint in option["accepted_limitations"])
 
 
 def bind_user_approval(root, events, stage, record, route_head=None, used_turn_ids=None):
@@ -319,24 +396,39 @@ def bind_user_approval(root, events, stage, record, route_head=None, used_turn_i
         sorted(accepted) == limitations and len(set(accepted)) == len(accepted),
         f"User decision must explicitly acknowledge these limited or unsupported endpoints: {limitations}",
     )
-    terms = list(option["required_terms"])
     messages = load_user_messages()
     used = _used_turns(events, used_turn_ids)
-    matches = [
-        message
-        for message in messages
-        if message.get("role") == "user"
-        and message.get("id") not in used
-        and _contains_terms(message.get("content", ""), terms)
-    ]
-    need(
-        bool(matches),
-        "No user-role transcript message contains the approval code and required terms. "
-        "Ask the user to reply with: " + " ".join(terms),
-    )
+    current = version >= 6
+    if current:
+        matches = [
+            message
+            for message in messages
+            if message.get("role") == "user"
+            and message.get("id") not in used
+            and _current_reply_matches(message.get("content", ""), option)
+            and _message_prompt_matches(message, request, option)
+        ]
+        need(
+            bool(matches),
+            f"No user-role transcript message selects option {option['number']} after an assistant message "
+            f"showing approval request {request['code']}. Ask the user to reply with only the option number.",
+        )
+    else:
+        terms = list(option["required_terms"])
+        matches = [
+            message
+            for message in messages
+            if message.get("role") == "user"
+            and message.get("id") not in used
+            and _contains_terms(message.get("content", ""), terms)
+        ]
+        need(
+            bool(matches),
+            "No user-role transcript message contains the approval code and required terms. "
+            "Ask the user to reply with: " + " ".join(terms),
+        )
     message = matches[-1]
     content = message.get("content", "")
-    current = version >= 6
     need(
         not current or "user_authorization" not in record,
         "Current routes do not accept free-text user_authorization; only verified user_approval is valid",
@@ -349,17 +441,24 @@ def bind_user_approval(root, events, stage, record, route_head=None, used_turn_i
         "hashes": request["hashes"],
         "decision": decision,
         "accepted_limitations": sorted(accepted),
-        "required_terms": terms,
         "user_turn_id": message["id"],
         "user_message_sha256": hashlib.sha256(content.encode()).hexdigest(),
         "source": message.get("source", "trusted_user_transcript"),
     }
     if current:
+        prompt = message["preceding_assistant"]
+        prompt_hash = hashlib.sha256(prompt.encode()).hexdigest()
+        proof.update(
+            selected_option=option["number"],
+            request_message_id=message.get("preceding_assistant_id") or "assistant-" + prompt_hash[:12],
+            request_message_sha256=prompt_hash,
+        )
         # Current routes retain only the verified user_approval proof; free-text
         # user_authorization is not a deciding field and is never stored.
         updated = {key: value for key, value in record.items() if key != "user_authorization"}
         updated["user_approval"] = proof
     else:
+        proof["required_terms"] = list(option["required_terms"])
         updated = {**record, "user_authorization": content, "user_approval": proof}
     if stage == "approval":
         updated["decision"] = decision
@@ -396,8 +495,8 @@ def _validate_current_user_approval(request, stage, record, option, decision):
         "Approval limitations differ from the recorded decision",
     )
     need(
-        proof.get("required_terms") == option["required_terms"],
-        "Approval terms differ from the pending request",
+        proof.get("selected_option") == option["number"],
+        "Approval option differs from the pending request",
     )
     turn = proof.get("user_turn_id")
     need(text(turn), "Approval lacks a user turn ID")
@@ -406,8 +505,13 @@ def _validate_current_user_approval(request, stage, record, option, decision):
         isinstance(digest_value, str) and re.fullmatch(r"[0-9a-f]{64}", digest_value),
         "Approval lacks a valid user message digest",
     )
+    need(text(proof.get("request_message_id")), "Approval lacks the request message ID")
+    request_digest = proof.get("request_message_sha256")
+    need(
+        isinstance(request_digest, str) and re.fullmatch(r"[0-9a-f]{64}", request_digest),
+        "Approval lacks a valid request message digest",
+    )
     need(text(proof.get("source")), "Approval lacks its verified transcript source")
-
 
 def validate_user_approval(events, stage, record, route_head=None, used_turn_ids=None):
     """Re-validate the hash-bound proof recorded in a route event."""
