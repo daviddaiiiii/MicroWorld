@@ -12,6 +12,8 @@ python3 pathology_harness/scripts/pathology_isolation.py quarantine --workspace 
 
 ## Prompt 1 — Prediction workflow (send to the agent)
 
+> MODE: BENCHMARK — prediction is input-only; prior artifacts, references, and scoring files are protected.
+>
 > Run the MicroWorld harness for this benchmark request:
 > `python3 pathology_harness/harness.py --source virtual_slide --task structure --benchmark`.
 > Read every routed file and follow it exactly. The source slide is `SLIDE`,

@@ -54,6 +54,8 @@ class HarnessTests(unittest.TestCase):
         self.assertIn("pathology_isolation.py", guide)
         self.assertTrue((ROOT / "pathology_harness/benchmark_prompts.md").is_file())
         self.assertIn("Prompt 1 — Prediction workflow", (ROOT / "pathology_harness/benchmark_prompts.md").read_text())
+        self.assertIn("MODE: BENCHMARK — prediction is input-only; prior artifacts, references, and scoring files are protected.",
+                      (ROOT / "pathology_harness/benchmark_prompts.md").read_text())
 
     def test_required_documents_include_each_skill_and_source(self):
         scales = ["structure", "cell", "wsi"]
