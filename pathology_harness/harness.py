@@ -348,7 +348,10 @@ prior outputs outside prediction inputs and outside every agent-accessible path;
 before each session run `python3 pathology_harness/scripts/pathology_isolation.py check --path AGENT_PATH` and quarantine anything found with `quarantine --workspace AGENT_PATH --apply` (the default archive is coordinator-owned `~/.microworld/prior-artifacts`, overridable with `MICROWORLD_PRIOR_ARTIFACT_ARCHIVE`; the Paseo benchmark launcher rejects inputs, outputs or workspaces that overlap it). Use the staged prompts in
 `pathology_harness/benchmark_prompts.md`: prediction sessions must not receive
 ground truth, annotations, references or scoring files. Audit the sealed study
-before releasing references for scoring in a separate session or process.
+before releasing references for scoring in a separate session or process. When
+prediction finishes, report the sealed study root, each run's `sealed.json` and
+`prediction.json`, the audit result, and the `predictions.frozen.json` and
+released reference paths for the scoring session.
 """
 
 

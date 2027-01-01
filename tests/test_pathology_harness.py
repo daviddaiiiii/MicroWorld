@@ -56,8 +56,11 @@ class HarnessTests(unittest.TestCase):
         self.assertNotIn("MODE: BENCHMARK", harness.instructions(harness.route("virtual gland segmentation")))
         self.assertTrue((ROOT / "pathology_harness/benchmark_prompts.md").is_file())
         self.assertIn("Prompt 1 — Prediction workflow", (ROOT / "pathology_harness/benchmark_prompts.md").read_text())
+        prompts = (ROOT / "pathology_harness/benchmark_prompts.md").read_text()
         self.assertIn("MODE: BENCHMARK — prediction is input-only; prior artifacts, references, and scoring files are protected.",
-                      (ROOT / "pathology_harness/benchmark_prompts.md").read_text())
+                      prompts)
+        self.assertIn("report the sealed study root path", prompts)
+        self.assertIn("report the sealed study root", guide)
 
     def test_required_documents_include_each_skill_and_source(self):
         scales = ["structure", "cell", "wsi"]

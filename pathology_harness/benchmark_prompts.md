@@ -1,9 +1,6 @@
 # Benchmark Prompt Stages
 
-Keep prediction and scoring in separate sessions or processes. A prediction
-session must not receive ground-truth/annotation/reference paths, prior
-predictions, prior reports, or scoring files. Before starting it, the
-coordinator quarantines those artifacts outside the prediction workspace:
+Keep prediction and scoring in separate sessions or processes. A prediction session must not receive ground-truth/annotation/reference paths, prior predictions, prior reports, or scoring files. Before starting it, the coordinator quarantines those artifacts outside the prediction workspace:
 
 ```sh
 python3 pathology_harness/scripts/pathology_isolation.py check --path AGENT_WORKSPACE --path INPUT_DIR
@@ -27,10 +24,6 @@ MODE: BENCHMARK — prediction is input-only; prior artifacts, references, and s
 
 The following are set-up instructions that will apply to the rest of the conversation
 
-Let's give code names to the following slides
-- Slide 1 = SLIDE_1
-... (rest of your slide list) ...
-
 I would like to do some benchmarking. You will be given annotation paths later, only after predictions are frozen and sealed; until then, do not look for, open, list, or infer any ground truth, annotations, references, prior runs, prior predictions, or prior reports. You will be given dataset restrictions. For modes that require AI reasoning, use MODEL_HIGH_EFFORT.
 
 You will be producing 3 variants of the harness:
@@ -48,16 +41,15 @@ Also, do not reference local directories beyond INPUT_DIRECTORY.
 2. If you decide to train/adapt a model, do not use [RESTRICTED DATASETS/OVERLAP] as training/validation data.
 
 For this session, do only prediction. Ground truth, scoring, metrics, overlays, legends, and markdown deliverables will be provided in a separate scoring message after you report that predictions are frozen and sealed.
+
+When all predictions are frozen and sealed, report the sealed study root path, each run's `sealed.json` and `prediction.json` path, the audit result, and the paths of `predictions.frozen.json` and the released reference used for scoring. Do not include references or scoring results in this prediction session.
 ```
 
-Add the other task sections the same way: keep labels/output format/dataset
-restrictions, **remove** the annotation paths, the “compare against …” items,
-and all metrics/image deliverable items.
+Add the other task sections the same way: keep labels/output format/dataset restrictions, **remove** the annotation paths, the “compare against …” items, and all metrics/image deliverable items.
 
 ## Prompt 2 — Scoring (fresh session after predictions are sealed)
 
-Send only after the agent reports that predictions are frozen and sealed. Use a
-new session or process.
+Send only after the agent reports that predictions are frozen and sealed. Use a new session or process.
 
 ```text
 This session is for scoring only. The benchmark predictions for Slide 1 are frozen and sealed at:
@@ -76,8 +68,4 @@ Compare the FH, MO, and AO results against the ground truth using the task's lab
 Avoid saving files to my local machine; provide links directly in chat.
 ```
 
-Repeat the same split for every task: put only the task inputs in Prompt 1 and
-put the reference path, label mapping, metrics, overlays, and deliverables in
-Prompt 2. Sending the reference path in the same prompt as the prediction
-request exposes ground truth before freeze and invalidates the blinded
-comparison.
+Repeat the same split for every task: put only the task inputs in Prompt 1 and put the reference path, label mapping, metrics, overlays, and deliverables in Prompt 2. Sending the reference path in the same prompt as the prediction request exposes ground truth before freeze and invalidates the blinded comparison.
