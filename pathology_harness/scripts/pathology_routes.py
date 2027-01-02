@@ -678,7 +678,7 @@ def record_method_route(root, stage, record):
             result.update(
                 selection=events["selection"],
                 decision_options=["Approve selection", "Stop or revise selection"],
-                next_action="Present the complete label inventory, method, tissue, scale, prior-artifact disclosure, and adaptation route to the user. Stop here and wait for the user decision; do not inspect specimen pixels, checkpoint inventories, prior runs, reports, predictions, or caches before approval.",
+                next_action="Present the complete label inventory, method, tissue, scale, prior-artifact disclosure, and adaptation route to the user. Stop here and wait for the user decision. After task intake, unannotated specimen pixels and overviews may be inspected; do not inspect annotations, references, checkpoint inventories, prior runs, reports, predictions, or caches before approval.",
             )
         if result["status"] == "WAITING_PRIOR_ARTIFACT_DECISION":
             result.update(

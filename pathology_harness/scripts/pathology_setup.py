@@ -73,7 +73,8 @@ def task_intake(request, *, legacy=False):
                    'and proposed method. Record request_scope (task request defines scope only), gate_policy '
                    '(all_gates_required) and any prior_artifacts found. Present the complete label inventory, '
                    'method and prior-artifact disclosure, then stop at WAITING_SELECTION_APPROVAL and wait for '
-                   'the user decision. Do not inspect specimen pixels, checkpoint inventories, prior runs, reports, '
+                   'the user decision. After task intake, unannotated specimen pixels and overviews may be '
+                   'inspected; do not inspect annotations, references, checkpoint inventories, prior runs, reports, '
                    'predictions or caches before that decision. Review every label against the checkpoint, including '
                    'target tissue, geometry and validation. Present the checkpoint or adaptation choices and record '
                    'the user decision before fitting or acquiring model inputs.')
@@ -90,8 +91,10 @@ def task_intake(request, *, legacy=False):
             'preapproval_gate':{
                 'status':'WAITING_USER',
                 'order':['route','task_intake','method_selection_proposal','user_decision'],
-                'allowed_before_approval':['source_metadata','viewer_health','model_and_dataset_documentation'],
-                'prohibited_before_approval':['specimen_pixels','checkpoint_discovery','prior_run_inspection',
+                'allowed_before_approval':['source_metadata','viewer_health','model_and_dataset_documentation',
+                                            'unannotated_specimen_pixels_after_intake',
+                                            'unannotated_specimen_overviews_after_intake'],
+                'prohibited_before_approval':['annotation_or_reference_access','checkpoint_discovery','prior_run_inspection',
                                               'prior_report_or_prediction_reading','model_input_acquisition',
                                               'execution'],
             },

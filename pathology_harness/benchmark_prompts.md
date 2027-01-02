@@ -89,7 +89,7 @@ You will be producing the Full Harness (FH) and Model-Only (MO) variants for thi
 
 Agent-Only (AO) is produced in a separate fresh session and must not see this session's worker output, FH or MO predictions, or conversation. Do not produce AO here.
 
-Start by running `python3 pathology_harness/harness.py --source SOURCE --task TASK --benchmark` and following every routed instruction and gate. Stop at each approval gate and present the numbered approval prompt verbatim; wait for my reply. Do not inspect specimen pixels, checkpoint inventories, prior runs, or prior predictions before the appointment/selection approval. Do not edit harness files or rules during this run.
+Start by running `python3 pathology_harness/harness.py --source SOURCE --task TASK --benchmark` and following every routed instruction and gate. Stop at each approval gate and present the numbered approval prompt verbatim; wait for my reply. Do not inspect annotations, references, checkpoint inventories, prior runs, or prior predictions before selection approval; after task intake, unannotated specimen pixels and overviews may be inspected. Do not edit harness files or rules during this run.
 
 Local paths: do not read, list, or search evaluation annotation or reference directories, the prior-artifact archive, prior runs/predictions/reports, other studies, or home configuration directories. Evaluation annotations may live in a separate directory; treat that directory as denied until the scoring session. Training-fold labels may be used only for harness-approved training or adaptation.
 
