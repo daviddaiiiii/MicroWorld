@@ -7,7 +7,7 @@ Install on the Pi:
   sudo systemctl restart openflexure-microscope-server
 
 Authority for visual prompts and agent jobs lives on the microscope host.
-Cursor/Codex (or any HTTP client) claim jobs via this API / MCP, drive the
+MCP agents (or any HTTP client) claim jobs via this API / MCP, drive the
 microscope, then POST results for the MicroWorld UI to poll and render.
 """
 
@@ -962,8 +962,8 @@ class VisualPromptStore(object):
         prompt_path = prompt_dir / "prompt.md"
         if not payload.get("queue_agent", True):
             markdown = markdown.split("## Agent access")[0] + (
-                "## Codex access\n\nRead this immutable prompt with get_visual_prompt. "
-                "Present results in the native Codex conversation. No worker job was queued.\n"
+                "## Agent access\n\nRead this immutable prompt with get_visual_prompt. "
+                "Present results in the agent conversation. No worker job was queued.\n"
             )
         if payload.get("selection_cleared"):
             markdown = "# MicroWorld visual context\n\nThe user cleared the selection. No region is currently selected. The frame is context only; do not reuse an older ROI.\n"

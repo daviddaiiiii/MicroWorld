@@ -4,7 +4,7 @@ Use [harness.py](harness.py) for intake, approvals and verification and [virtual
 
 Open **Virtual Slides**, choose **GPU server** or **local storage**, and open a slide. Select an ROI when the request refers to a specific region. Start an agent session pinned to that storage. Load harness.py and use the project MCP configuration. To configure the viewer connections from the checkout:
 ```sh
-python3 Runtime/virtual_agent.py "$PWD" configure
+python3 Runtime/mcp_config.py "$PWD" configure
 ```
 The two virtual MCP services in the resulting project configuration are independent. `microworld_virtual_local` accesses the local library, and `microworld_virtual_server` accesses the registered GPU server via MicroWorld's tunnel. Both expose the same restricted navigation and acquisition tools. The physical microscope uses the `microworld` service. Select the service from the user's requested source and storage. `get_viewer_health` confirms the storage, `list_virtual_slides` identifies the active slide, and `get_latest_visual_prompt` returns its current selection geometry only.
 

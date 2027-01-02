@@ -64,24 +64,10 @@ def configure_project(root, workspace, history):
             "env": {"PYTHONPATH": str(RESOURCES / "Python")},
         }
     write_atomic(root / "mcp.json", json.dumps({"mcpServers": {"microworld": entry}}, indent=2) + "\n")
-    toml = ("[mcp_servers.microworld]\ncommand = " + json.dumps(entry["command"], ensure_ascii=False) + "\n"
-            "args = " + json.dumps(entry["args"], ensure_ascii=False) + "\n"
-            "startup_timeout_sec = 12\ntool_timeout_sec = 150\n")
-    if entry.get("env"):
-        toml += "[mcp_servers.microworld.env]\nPYTHONPATH = " + json.dumps(
-            entry["env"]["PYTHONPATH"], ensure_ascii=False) + "\n"
-    write_atomic(root / ".codex" / "config.toml", toml)
-    # Keep the standalone Codex launcher fully project scoped as well.
-    project_config = (root / ".codex" / "config.toml").read_text(encoding="utf-8")
-    write_atomic(workspace / ".codex" / "config.toml", project_config)
-    codex_config = history / "Codex" / "config.toml"
-    if not codex_config.exists():
-        trusted = "\n[projects." + json.dumps(str(workspace), ensure_ascii=False) + "]\ntrust_level = \"trusted\"\n"
-        write_atomic(codex_config, project_config + trusted)
     if not sys.platform.startswith("linux") and ((root / "AGENTS.md").is_file() or
             (RESOURCES / "VirtualViewer/AGENTS.md").is_file()):
-        from virtual_agent import configure as configure_virtual
-        configure_virtual(root)
+        from mcp_config import configure as configure_mcp
+        configure_mcp(root)
 
 
 def connection_request(url, action, *, token=None, takeover=False, timeout=4):

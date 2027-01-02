@@ -378,7 +378,7 @@ private struct NativeCamera: View {
             try await instrument.api.shareROI(frame: frozen, target: nextTarget, source: nextSource)
             target = nextTarget
             source = nextSource
-            message = nextTarget == nil ? "Selection cleared" : "Selection available in Codex"
+            message = nextTarget == nil ? "Selection cleared" : "Selection available to the agent"
         } catch { message = error.localizedDescription }
     }
 }

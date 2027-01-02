@@ -384,7 +384,7 @@ final class CanvasStore {
             try await api.shareROI(frame: image, target: nextTarget, source: nextSource,
                                    record: id, revision: document.revision, bounds: document.bounds,
                                    reference: document.reference)
-            roiStatus = nextTarget == nil ? "Selection cleared" : "Selection available in Codex"
+            roiStatus = nextTarget == nil ? "Selection cleared" : "Selection available to the agent"
         } catch {
             target = oldTarget
             source = oldSource

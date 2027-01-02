@@ -47,8 +47,6 @@ struct MicroWorldApp: App {
                 Button("Open Workspace", action: store.openWorkspace)
                 Button("Open Conversation History", action: store.openHistory)
                     .disabled(store.showingVirtualSlides)
-                Button("Open Codex", action: store.openCodex)
-                    .disabled(!store.canOpenAgent)
             }
         }
     }

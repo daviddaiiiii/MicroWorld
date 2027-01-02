@@ -35,8 +35,6 @@ final class DeviceStore {
 
     var candidate: Device? { devices.first { $0.id == selected } }
     var working: Bool { switching || searching }
-    var canOpenPhysicalAgent: Bool { connection != nil && !showingVirtualSlides }
-    var canOpenAgent: Bool { showingVirtualSlides ? virtualViewer.isReady : canOpenPhysicalAgent }
 
     func selectPhysicalTab(_ tab: ToolTab) {
         showingVirtualSlides = false
@@ -237,14 +235,5 @@ final class DeviceStore {
     func openHistory() {
         let url = connection?.history ?? runtime.root.appendingPathComponent("ConversationHistory")
         NSWorkspace.shared.open(url)
-    }
-
-    func openCodex() {
-        if showingVirtualSlides {
-            virtualViewer.openCodex()
-            return
-        }
-        guard canOpenPhysicalAgent else { return }
-        NSWorkspace.shared.open(runtime.root.appendingPathComponent("Open Codex.command"))
     }
 }

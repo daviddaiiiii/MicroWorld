@@ -17,8 +17,6 @@ struct ContentView: View {
                     Button("Open Workspace", systemImage: "folder", action: store.openWorkspace)
                     Button("Open Conversation History", systemImage: "bubble.left.and.bubble.right", action: store.openHistory)
                         .disabled(store.showingVirtualSlides)
-                    Button("Open Codex", systemImage: "terminal", action: store.openCodex)
-                        .disabled(!store.canOpenAgent)
                     if store.connection != nil {
                         Divider()
                         Button("Disconnect", systemImage: "eject") { Task { await store.disconnect() } }

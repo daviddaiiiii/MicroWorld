@@ -8,7 +8,7 @@ The preview supports Apple silicon Macs with macOS 14 or later. The Pi uses the 
 4. Open **MicroWorld.app** and allow Local Network access. The preview uses ad-hoc signing. If macOS asks for approval, use [Apple's instructions](https://support.apple.com/en-us/102445).
 5. In **Microscopes**, select the Pi and choose **Connect**. Use **Add by Address** if discovery misses it. For scan processing the Pi needs access to TCP port 18766 on the computer running the PC Worker.
 
-**Observe** shows the live camera, ROI, focus and scan controls. **Navigate** provides stage controls. **Gallery** reopens Canvas records. Use **Open Codex** if the Codex CLI is installed. For another MCP client, use the generated `mcp.json` beside the app. [Capture a scan and work with an ROI](../README.md#use-with-codex).
+**Observe** shows the live camera, ROI, focus and scan controls. **Navigate** provides stage controls. **Gallery** reopens Canvas records. Use the generated `mcp.json` beside the app to connect an MCP client. [Capture a scan and work with an ROI](../README.md#use-with-an-mcp-agent).
 
 Each microscope grants control to one computer. Click **Connect** to take over an idle microscope. The previous computer disconnects and its PC Worker stops. A stage operation, autofocus, acquisition, or pending Slide processing blocks handoff. A saved Slide link never automatically replaces an active connection.
 

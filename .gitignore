@@ -6,7 +6,6 @@ ConversationHistory/*
 State/
 Logs/
 mcp.json
-.codex/config.toml
 __pycache__/
 Verification/
 .DS_Store

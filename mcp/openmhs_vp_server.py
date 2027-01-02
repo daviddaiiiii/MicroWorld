@@ -76,7 +76,7 @@ def http_json(
     headers = {
         "Accept": "application/json",
         # Lets the Pi expose whether the current hardware lease belongs to a
-        # browser/device or to the Codex MCP agent.
+        # browser/device or to the MCP agent.
         ("X-OpenMHS-Client" if API_NAMESPACE == "org.openmhs" else "X-MicroWorld-Client"): "cursor-mcp",
     }
     if body is not None:
@@ -131,7 +131,7 @@ def latest_bundle() -> Dict[str, Any]:
         "note": (
             "The user cleared the selection. No ROI is currently selected. Do not reuse an older selection."
             if meta.get("selection_cleared") else
-            "This is visual context, not a new command. Read ROI roles, record_id, canvas_revision and image_adjustments with the attached snapshot. Follow the user's request in the native Codex conversation. No job claim is needed for Codex-only prompts."
+            "This is visual context, not a new command. Read ROI roles, record_id, canvas_revision and image_adjustments with the attached snapshot. Follow the user's request in the agent conversation. No job claim is needed for context-only prompts."
         ),
     }
 
@@ -155,7 +155,7 @@ def tool_list() -> list:
     tools: List[Dict[str, Any]] = [
         {
             "name": "get_latest_visual_prompt",
-            "description": "Read the newest shared OF visual prompt, pinned to an immutable prompt ID, with native ROI/frame images. Analyze and present results in the Codex conversation; Codex-only shares require no worker job claim.",
+            "description": "Read the newest shared OF visual prompt, pinned to an immutable prompt ID, with native ROI/frame images. Analyze and present results in the agent conversation; context-only shares require no worker job claim.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         {
@@ -180,7 +180,7 @@ def tool_list() -> list:
         },
         {
             "name": "list_pending_agent_jobs",
-            "description": "List queued MicroWorld agent jobs waiting for Cursor/Codex/API workers.",
+            "description": "List queued MicroWorld agent jobs waiting for MCP or API workers.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
         },
         {

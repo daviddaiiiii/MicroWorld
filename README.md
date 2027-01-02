@@ -4,9 +4,9 @@
 
 **A desktop workspace for OpenFlexure microscopy on macOS and Ubuntu.**
 
-Find a microscope, move and focus the stage, capture a tiled scan, then mark the exact region you want to revisit or analyze. MicroWorld brings the live camera, stage controls and Slide viewer into one app. The computer runs the bundled PC Worker for Canvas storage, registration and fusion. An optional MCP connection lets Codex start a scan and work with the ROI you marked.
+Find a microscope, move and focus the stage, capture a tiled scan, then mark the exact region you want to revisit or analyze. MicroWorld brings the live camera, stage controls and Slide viewer into one app. The computer runs the bundled PC Worker for Canvas storage, registration and fusion. An optional MCP connection lets an agent start a scan and work with the ROI you marked.
 
-[Download macOS, Ubuntu and Pi packages](https://github.com/daviddaiiiii/MicroWorld/releases/tag/v0.1.10) · [Install and connect](#install-and-connect) · [Use with Codex](#use-with-codex) · [简体中文](README.zh-CN.md)
+[Download macOS, Ubuntu and Pi packages](https://github.com/daviddaiiiii/MicroWorld/releases/tag/v0.1.10) · [Install and connect](#install-and-connect) · [Use with an MCP agent](#use-with-an-mcp-agent) · [简体中文](README.zh-CN.md)
 
 ![MicroWorld Canvas showing a four-tile Slide, a marked rectangular ROI, and the Layers inspector](docs/images/canvas-roi.jpg)
 
@@ -60,13 +60,13 @@ Jog XYZ on screen, use the arrow keys for XY and Page Up / Page Down for Z, or e
 
 Switch between the individual **Tiles** and the registered **Slide**. Inspect and adjust tile layers, zoom into the Slide, or use **Mark ROI** to capture a region with its Canvas context. **Gallery** reopens saved scans and snapshots. **Capture** and **Settings** cover acquisition and camera–stage calibration.
 
-## Use with Codex
+## Use with an MCP agent
 
-1. Connect to a microscope with the MicroWorld Pi extensions installed. On macOS, choose **Open Codex** if the Codex CLI is installed. On either platform you can open the MicroWorld folder in a Codex client that loads project MCP settings.
-2. Ask Codex to **“Scan 2 × 2 and open the refined Slide.”** The MCP actions are `microworld_scan_2x2` and `microworld_scan_status`. Open the returned `microworld://slide/…` link in the app, or open the HTTP viewer link and choose **Open in MicroWorld**.
-3. Choose **Mark ROI** in the Slide, draw a target and wait for the selection confirmation. Return to the same conversation and ask Codex to inspect or quantify the region. The MCP action `microworld_get_slide_roi` returns the crop and its geometry.
+1. Connect to a microscope with the MicroWorld Pi extensions installed. Open the MicroWorld folder in an MCP client that loads project MCP settings from the generated `mcp.json`.
+2. Ask the agent to **“Scan 2 × 2 and open the refined Slide.”** The MCP actions are `microworld_scan_2x2` and `microworld_scan_status`. Open the returned `microworld://slide/…` link in the app, or open the HTTP viewer link and choose **Open in MicroWorld**.
+3. Choose **Mark ROI** in the Slide, draw a target and wait for the selection confirmation. Return to the same conversation and ask the agent to inspect or quantify the region. The MCP action `microworld_get_slide_roi` returns the crop and its geometry.
 
-The MCP session is tied to the selected microscope. After switching devices, start a new session. Analysis and conversation use your existing Codex environment. Segmentation and counting are performed by the agent with tools appropriate to the sample.
+The MCP session is tied to the selected microscope. After switching devices, start a new session. Analysis and conversation use your existing agent environment. Segmentation and counting are performed by the agent with tools appropriate to the sample.
 
 ## Where it runs and where data goes
 
@@ -74,10 +74,10 @@ The MCP session is tied to the selected microscope. After switching devices, sta
 flowchart LR
     P["OpenFlexure Pi<br/>Camera · stage · autofocus"] <-->|"Device API"| M["MicroWorld on macOS or Ubuntu<br/>Desktop window · PC Worker"]
     M -->|"Registration and fusion"| W["Local workspace<br/>Source tiles · Slide · ROI"]
-    C["Codex"] <-->|"MCP"| M
+    C["Agent"] <-->|"MCP"| M
 ```
 
-The app creates `Workspace/<device-id>/` for canvases and captures. On macOS it lives beside the app. On Ubuntu it lives under `~/MicroWorld`. It stores local MCP activity and Codex CLI data under `ConversationHistory/<device-id>/` and connection state and logs under `State/` and `Logs/`.
+The app creates `Workspace/<device-id>/` for canvases and captures. On macOS it lives beside the app. On Ubuntu it lives under `~/MicroWorld`. It stores local MCP activity under `ConversationHistory/<device-id>/` and connection state and logs under `State/` and `Logs/`.
 
 ## Build from source
 

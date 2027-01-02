@@ -4,9 +4,9 @@
 
 **面向 OpenFlexure 显微镜的 macOS 与 Ubuntu 桌面工作台。**
 
-在一个窗口里找设备、看实时画面、控制载物台、扫描画布，再圈出要复拍或分析的 ROI。随 App 打包的 PC Worker 在电脑上保存 Canvas、配准和融合图像。接入 MCP 后，可以在 Codex 对话里发起扫描，再接着分析你在 App 里标出的区域。
+在一个窗口里找设备、看实时画面、控制载物台、扫描画布，再圈出要复拍或分析的 ROI。随 App 打包的 PC Worker 在电脑上保存 Canvas、配准和融合图像。接入 MCP 后，可以在智能体对话里发起扫描，再接着分析你在 App 里标出的区域。
 
-[下载 macOS、Ubuntu 和 Pi 安装包](https://github.com/daviddaiiiii/MicroWorld/releases/tag/v0.1.10) · [安装和连接](#安装和连接) · [配合 Codex 使用](#配合-codex-使用) · [English](README.md)
+[下载 macOS、Ubuntu 和 Pi 安装包](https://github.com/daviddaiiiii/MicroWorld/releases/tag/v0.1.10) · [安装和连接](#安装和连接) · [配合 MCP 智能体使用](#配合-mcp-智能体使用) · [English](README.md)
 
 ![MicroWorld 的四图块 Slide，显示已标记的矩形 ROI 和图层面板](docs/images/canvas-roi.jpg)
 
@@ -58,13 +58,13 @@ sudo ./install-microworld-pi.sh
 
 在 **Tiles** 和 **Slide** 间切换，查看和调整图层，放大观察拼接图，并用 **Mark ROI** 圈出目标。**Gallery** 用于重开历史扫描和快照。采集和相机–载物台标定设置位于 **Capture** 和 **Settings**。
 
-## 配合 Codex 使用
+## 配合 MCP 智能体使用
 
-1. 在 App 中连接已安装 MicroWorld Pi 扩展的显微镜。macOS 上如已安装 Codex CLI，从菜单选择 **Open Codex**，也可在会读取项目 MCP 配置的 Codex 客户端中打开 MicroWorld 目录。
+1. 在 App 中连接已安装 MicroWorld Pi 扩展的显微镜。在会读取项目 MCP 配置的 MCP 客户端中打开 MicroWorld 目录，配置写在生成的 `mcp.json` 中。
 2. 在对话里说 **“扫一张 2 × 2，打开拼接好的 Slide”**。对应 MCP 工具为 `microworld_scan_2x2` 和 `microworld_scan_status`。点击返回的 `microworld://slide/…` 链接，或从 HTTP 查看器选择 **Open in MicroWorld**。
-3. 在 Slide 里点 **Mark ROI**，圈出目标区域并等待确认，再回原对话让 Codex 查看或分析。MCP 工具 `microworld_get_slide_roi` 会返回 ROI 裁图和坐标信息。切换显微镜后需要开启新的 MCP 会话。
+3. 在 Slide 里点 **Mark ROI**，圈出目标区域并等待确认，再回原对话让智能体查看或分析。MCP 工具 `microworld_get_slide_roi` 会返回 ROI 裁图和坐标信息。切换显微镜后需要开启新的 MCP 会话。
 
-工作区中的 `Workspace/<device-id>/` 存放 Canvas 和采集结果，`ConversationHistory/<device-id>/` 存放对应设备的 MCP 活动和通过启动器打开的 Codex CLI 数据。连接状态和日志位于 `State/` 与 `Logs/`。macOS 上这些目录位于 App 旁边，Ubuntu 上则位于 `~/MicroWorld/`。
+工作区中的 `Workspace/<device-id>/` 存放 Canvas 和采集结果，`ConversationHistory/<device-id>/` 存放对应设备的 MCP 活动。连接状态和日志位于 `State/` 与 `Logs/`。macOS 上这些目录位于 App 旁边，Ubuntu 上则位于 `~/MicroWorld/`。
 
 ## 从源码构建
 

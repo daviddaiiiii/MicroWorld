@@ -21,7 +21,7 @@ The sidebar reports microscope reachability, which computer has the PC Worker, a
 
 Each microscope grants control to one computer. Click **Connect** to take over an idle microscope. The previous computer disconnects and its PC Worker stops. A stage operation, autofocus, acquisition, or pending Slide processing blocks handoff. Opening the app or a saved Slide never automatically replaces an active connection.
 
-MicroWorld keeps its workspaces in `~/MicroWorld/Workspace/<device-id>/`, MCP activity in `~/MicroWorld/ConversationHistory/<device-id>/`, and connection state in `~/MicroWorld/State/`. The application writes `~/MicroWorld/mcp.json` and project Codex configuration on connection. Open the workspace as a trusted project in your MCP client. Slide links open in the application through `microworld://slide/…`, with the loopback viewer as an alternative in clients that only support HTTP links.
+MicroWorld keeps its workspaces in `~/MicroWorld/Workspace/<device-id>/`, MCP activity in `~/MicroWorld/ConversationHistory/<device-id>/`, and connection state in `~/MicroWorld/State/`. The application writes `~/MicroWorld/mcp.json` and project MCP configuration on connection. Open the workspace as a trusted project in your MCP client. Slide links open in the application through `microworld://slide/…`, with the loopback viewer as an alternative in clients that only support HTTP links.
 
 If you used the earlier browser preview, stop its user service with `systemctl --user disable --now microworld.service` before launching the installed app. If it created `~/.local/share/applications/org.microworld.app.desktop`, move that shortcut aside so the system uses the packaged launcher. The installed app opens the existing `~/MicroWorld` workspace.
 
