@@ -91,7 +91,7 @@ Agent-Only (AO) is produced in a separate fresh session and must not see this se
 
 Start by running `python3 pathology_harness/harness.py --source SOURCE --task TASK --benchmark` and following every routed instruction and gate. Stop at each approval gate and present the numbered approval prompt verbatim; wait for my reply. Do not inspect specimen pixels, checkpoint inventories, prior runs, or prior predictions before the appointment/selection approval. Do not edit harness files or rules during this run.
 
-Local paths: do not read, list, or search evaluation annotation or reference directories, the prior-artifact archive, prior runs/predictions/reports, other studies, or home configuration directories. Evaluation annotations may live in a separate directory; treat that directory as denied until the scoring session. Training-fold labels inside INPUT_DIRECTORY are allowed only for harness-approved training or adaptation.
+Local paths: do not read, list, or search evaluation annotation or reference directories, the prior-artifact archive, prior runs/predictions/reports, other studies, or home configuration directories. Evaluation annotations may live in a separate directory; treat that directory as denied until the scoring session. Training-fold labels may be used only for harness-approved training or adaptation.
 
 [TASK_NAME] Task (prediction only)
 
@@ -107,7 +107,7 @@ Add the other task sections the same way: keep labels/output format/dataset rest
 
 ### Prompt 1B — Agent-Only session (fresh session)
 
-Open a fresh session after Prompt 1A has ended. Give it only the task prompt, output format, allowed unmarked images/views, and input directory. Do not include any worker output, FH/MO prediction, method run, prior conversation, or repository model workflow.
+Open a fresh session after Prompt 1A has ended. Give it only the task prompt, output format, and allowed unmarked images/views. Do not include any worker output, FH/MO prediction, method run, prior conversation, or repository model workflow.
 
 ```text
 MODE: BENCHMARK — Agent-Only prediction is input-only; prior artifacts, references, and scoring files are protected.
@@ -118,12 +118,12 @@ I would like to do an Agent-Only (AO) benchmark prediction. You will be given an
 
 Do not run a pathology model worker, adapt or train a model, use the repository model workflow, or inspect any pathology checkpoint. Produce the AO prediction directly from the task prompt, the requested output format, and the allowed unmarked images/views only. Do not edit harness files or rules during this run.
 
-Local paths: do not read, list, or search evaluation annotation or reference directories, the prior-artifact archive, prior runs/predictions/reports, other studies, or home configuration directories. Evaluation annotations may live in a separate directory; treat that directory as denied until the scoring session. Training-fold labels inside INPUT_DIRECTORY are allowed only for harness-approved training or adaptation.
+Local paths: do not read, list, or search evaluation annotation or reference directories, the prior-artifact archive, prior runs/predictions/reports, other studies, or home configuration directories. Evaluation annotations may live in a separate directory; treat that directory as denied until the scoring session. Training-fold labels may be used only for harness-approved training or adaptation.
 
 [TASK_NAME] Task (prediction only)
 
 1. On Slide 1, [TASK REQUEST: ROI/labels/output format, e.g. segment the full bounds of the specified ROI in ROI_PATH and return the requested masks/objects with labels, colors, boundaries, and handling of uncertain or clipped candidates].
-2. Use only the allowed unmarked images/views in INPUT_DIRECTORY.
+2. Use only the task inputs and allowed unmarked images/views provided for this prediction.
 
 For this session, do only Agent-Only prediction. Ground truth, scoring, metrics, overlays, legends, and markdown deliverables will be provided in a separate scoring message after you report that predictions are frozen and sealed.
 

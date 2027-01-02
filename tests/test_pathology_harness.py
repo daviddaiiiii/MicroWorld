@@ -67,6 +67,8 @@ class HarnessTests(unittest.TestCase):
         self.assertIn("Prompt 1B — Agent-Only session", prompts)
         self.assertIn("Local paths: do not read, list, or search evaluation annotation", prompts)
         self.assertNotIn("allowed paths are", prompts)
+        self.assertNotIn("Training-fold labels inside INPUT_DIRECTORY", prompts)
+        self.assertNotIn("Use only the allowed unmarked images/views in INPUT_DIRECTORY", prompts)
         self.assertIn("Direct-dataset benchmarks", prompts)
         self.assertIn("prediction-safe training fold", prompts)
         self.assertIn("evaluation annotation directory is separate and denied", prompts)
