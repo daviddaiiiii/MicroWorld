@@ -61,8 +61,8 @@ and outside the prediction workspace.
 For a direct-dataset benchmark, Prompt 1A and Prompt 1B receive only the
 prediction-safe training fold and the unmarked evaluation crop images under
 `INPUT_DIRECTORY`, plus a writable `OUTPUT_DIRECTORY` for predictions. The
-evaluation annotation directory is separate and denied until scoring; do not
-place it under `INPUT_DIRECTORY`. Training-fold labels may be used only for a
+evaluation annotation directory is separate and denied until scoring; keep it
+out of the prediction inputs. Training-fold labels may be used only for a
 harness-approved training or adaptation step, never as evaluation information.
 Prompt 2 runs in a fresh session, receives the frozen and sealed predictions,
 and only then receives the released evaluation annotations for scoring and
@@ -91,7 +91,7 @@ Agent-Only (AO) is produced in a separate fresh session and must not see this se
 
 Start by running `python3 pathology_harness/harness.py --source SOURCE --task TASK --benchmark` and following every routed instruction and gate. Stop at each approval gate and present the numbered approval prompt verbatim; wait for my reply. Do not inspect specimen pixels, checkpoint inventories, prior runs, or prior predictions before the appointment/selection approval. Do not edit harness files or rules during this run.
 
-Local paths: allowed paths are INPUT_DIRECTORY, OUTPUT_DIRECTORY, the harness repository, and your own runtime/temp files. Do not read, list, or search evaluation annotations or reference directories, the prior-artifact archive, prior runs/predictions/reports, other studies, or home configuration directories. Evaluation annotations may live in a separate directory; treat that directory as denied until the scoring session. Training-fold labels inside INPUT_DIRECTORY are allowed only for harness-approved training or adaptation.
+Local paths: do not read, list, or search evaluation annotation or reference directories, the prior-artifact archive, prior runs/predictions/reports, other studies, or home configuration directories. Evaluation annotations may live in a separate directory; treat that directory as denied until the scoring session. Training-fold labels inside INPUT_DIRECTORY are allowed only for harness-approved training or adaptation.
 
 [TASK_NAME] Task (prediction only)
 
@@ -118,7 +118,7 @@ I would like to do an Agent-Only (AO) benchmark prediction. You will be given an
 
 Do not run a pathology model worker, adapt or train a model, use the repository model workflow, or inspect any pathology checkpoint. Produce the AO prediction directly from the task prompt, the requested output format, and the allowed unmarked images/views only. Do not edit harness files or rules during this run.
 
-Local paths: allowed paths are INPUT_DIRECTORY, OUTPUT_DIRECTORY, the harness repository, and your own runtime/temp files. Do not read, list, or search evaluation annotations or reference directories, the prior-artifact archive, prior runs/predictions/reports, other studies, or home configuration directories. Evaluation annotations may live in a separate directory; treat that directory as denied until the scoring session. Training-fold labels inside INPUT_DIRECTORY are allowed only for harness-approved training or adaptation.
+Local paths: do not read, list, or search evaluation annotation or reference directories, the prior-artifact archive, prior runs/predictions/reports, other studies, or home configuration directories. Evaluation annotations may live in a separate directory; treat that directory as denied until the scoring session. Training-fold labels inside INPUT_DIRECTORY are allowed only for harness-approved training or adaptation.
 
 [TASK_NAME] Task (prediction only)
 
