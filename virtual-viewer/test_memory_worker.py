@@ -10,7 +10,7 @@ import unittest
 from PIL import Image
 from app import create_app
 from unittest.mock import patch
-from memory_worker import configured_image
+from memory_worker import configured_image, validate_model_assets
 from pathology_trial import collect_outputs, trial_command
 from pathology_worker_receipt import verify_worker_receipt
 
@@ -52,6 +52,35 @@ class TrialPolicyTests(unittest.TestCase):
         verify_worker_receipt(old, {"harness_revision": 1})
         with self.assertRaises(ValueError):
             verify_worker_receipt(old, {"harness_revision": 2})
+
+    def test_declared_inference_assets_are_exact_and_do_not_use_model_roots(self):
+        from pathology_evidence import filehash
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            weights = root / "weights.pt"
+            encoder = root / "encoder.json"
+            extra = root / "extra.json"
+            root_dir = root / "root"
+            root_dir.mkdir()
+            weights.write_bytes(b"weights")
+            encoder.write_text("{}")
+            extra.write_text("{}")
+
+            def ref(path):
+                return {"path": path.name, "sha256": filehash(path)}
+
+            method = {"inference_model": ref(weights), "inference_assets": [ref(weights), ref(encoder)]}
+            self.assertEqual(
+                validate_model_assets(method, root, weights, [weights, encoder], []),
+                [weights, encoder],
+            )
+            with self.assertRaisesRegex(ValueError, "exactly match"):
+                validate_model_assets(method, root, weights, [weights, encoder, extra], [])
+            with self.assertRaisesRegex(ValueError, "exactly match"):
+                validate_model_assets(method, root, weights, [weights], [])
+            with self.assertRaisesRegex(ValueError, "model-root"):
+                validate_model_assets(method, root, weights, [weights, encoder], [root_dir])
 
 
 @unittest.skipUnless(os.environ.get("MEMORY_TEST_IMAGE"), "Set MEMORY_TEST_IMAGE to a local Python image ID")

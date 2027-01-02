@@ -483,6 +483,20 @@ class MethodRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(g.GateError, 'hash mismatch'):
             g.check(self.root, self.registry)
 
+    def test_inference_assets_are_hash_bound_and_include_the_frozen_model(self):
+        encoder = evidence(self.root, 'encoder.json', {'config': True})
+        self.plan['inference_assets'] = [self.plan['inference_model'], encoder]
+        route_fixture(self.root, self.plan)
+        self.freeze()
+        self.assertEqual(g.check(self.root, self.registry)['status'], 'RUN_READY')
+        self.plan['inference_assets'] = [encoder]
+        (self.root / 'method_plan.frozen.json').unlink()
+        with self.assertRaisesRegex(g.GateError, 'must include the frozen inference_model'):
+            self.freeze()
+        self.plan['inference_assets'] = [self.plan['inference_model'], self.plan['inference_model']]
+        with self.assertRaisesRegex(g.GateError, 'cannot duplicate'):
+            self.freeze()
+
     def test_selection_cannot_drop_a_requested_structure_label(self):
         request=g.read(self.root/'task_request.json')
         request['required_labels']=['healthy glands','in-situ tumor']

@@ -37,6 +37,7 @@ def release_files():
     names.update('virtual-viewer/' + name for name in (
         'collect.py', 'remote.py', 'store.py', 'memory.py', 'settings.py', 'mcp_server.py',
         'slide_records.py', 'analysis_status.py', 'analysis_server.py'))
+    names.add('pathology_harness/benchmark_bridge.py')
     files = {name: (ROOT / name).read_bytes() for name in sorted(names)}
     hashes = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
     revision = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()

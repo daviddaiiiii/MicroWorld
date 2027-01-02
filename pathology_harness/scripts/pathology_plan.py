@@ -54,6 +54,27 @@ def validate_plan(plan, root, rows, *, for_execution=False, new_plan=False):
         "Final tensor would imply detail finer than captured pixels",
     )
     receipt(root, scale.get("evidence"))
+    assets = plan.get("inference_assets")
+    if assets is not None:
+        from pathology_trial import ASSET_TYPES
+
+        need(isinstance(assets, list) and assets, "inference_assets must be a non-empty asset list")
+        model = plan.get("inference_model")
+        need(isinstance(model, dict), "inference_assets requires inference_model")
+        paths = []
+        for ref in assets:
+            need(isinstance(ref, dict), "Each inference asset must be a receipt reference")
+            path = receipt(root, ref)
+            need(path.suffix in ASSET_TYPES, "Inference assets must be explicit weight/config/code files")
+            need(path not in paths, "Inference assets cannot duplicate the same file")
+            paths.append(path)
+        need(
+            any(
+                ref.get("path") == model.get("path") and ref.get("sha256") == model.get("sha256")
+                for ref in assets
+            ),
+            "inference_assets must include the frozen inference_model",
+        )
     if for_execution or plan.get("method_route") is not None:
         require_method_route(root, plan, new_plan=new_plan, for_execution=for_execution)
     return relevant

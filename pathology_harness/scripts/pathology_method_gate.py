@@ -67,6 +67,9 @@ def verify_result(run, result_ref, worker_ref, registry):
     model = receipt(run, plan.get("inference_model"))
     need(worker.get("adapter_sha256") == filehash(adapter), "Result adapter mismatch")
     need(worker.get("inference_model_sha256") == filehash(model), "Result trained model mismatch")
+    if plan.get("inference_assets") is not None:
+        expected_assets = sorted({filehash(receipt(run, ref)) for ref in plan["inference_assets"]})
+        need(worker.get("inference_asset_sha256") == expected_assets, "Result inference assets mismatch")
     memory = receipt(run, worker.get("input_receipt"))
     need(filehash(memory) == worker.get("memory_receipt_sha256"), "Result memory receipt mismatch")
     from pathology_memory import verify_bundle

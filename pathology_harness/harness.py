@@ -341,17 +341,28 @@ Use the same frozen study on the coordinator and analysis server. Keep scoring
 data outside both the prediction inputs and worker assets.
 Read its instructions before preparing a study. Freeze the selected Paseo
 provider and model, exact query, output contract, view budget and independent
-replicates. Run the isolated pathology worker and verify its original result
-before review. Use a fresh input-only prediction session for each replicate.
-Keep all ground truth, references, feedback, prior predictions, prior runs and
-prior outputs outside prediction inputs and outside every agent-accessible path;
-before each session run `python3 pathology_harness/scripts/pathology_isolation.py check --path AGENT_PATH` and quarantine anything found with `quarantine --workspace AGENT_PATH --apply` (the default archive is coordinator-owned `~/.microworld/prior-artifacts`, overridable with `MICROWORLD_PRIOR_ARTIFACT_ARCHIVE`; the Paseo benchmark launcher rejects inputs, outputs or workspaces that overlap it). Use the staged prompts in
+replicates. Declare harness runs in `runs` and worker-free Agent-Only runs in
+`agent_runs`. A harness run produces Full Harness from the reviewed prediction
+and Model-Only from the original worker prediction; Model-Only is not a separate
+agent session. Give Agent-Only its own fresh input-only session that sees only
+the task prompt, output format and allowed unmarked views. Run the isolated
+pathology worker and verify its original result before review. If an adapted
+checkpoint needs external encoder/config files, declare every file as a
+hash-bound receipt in the plan's `inference_assets` list (including
+`inference_model`); the benchmark worker forwards exactly those assets and no
+arbitrary model root. Configure the stateless loopback prediction bridge with
+`pathology_harness/benchmark_bridge.py` and the documented
+`MICROWORLD_PREDICTION_*` settings; its private config maps the Paseo model ID to
+the provider model ID and separates the provider credential from the coordinator
+client token. Keep all ground truth, references, feedback,
+prior predictions, prior runs and prior outputs outside prediction inputs and
+outside every agent-accessible path; before each session run `python3 pathology_harness/scripts/pathology_isolation.py check --path AGENT_PATH` and quarantine anything found with `quarantine --workspace AGENT_PATH --apply` (the default archive is coordinator-owned `~/.microworld/prior-artifacts`, overridable with `MICROWORLD_PRIOR_ARTIFACT_ARCHIVE`; the Paseo benchmark launcher rejects inputs, outputs or workspaces that overlap it). Use the staged prompts in
 `pathology_harness/benchmark_prompts.md`: prediction sessions must not receive
 ground truth, annotations, references or scoring files. Audit the sealed study
 before releasing references for scoring in a separate session or process. When
 prediction finishes, report the sealed study root, each run's `sealed.json` and
-`prediction.json`, the audit result, and the `predictions.frozen.json` and
-released reference paths for the scoring session.
+`prediction.json`, and the audit result; the coordinator releases the reference
+and frozen snapshot for the separate scoring session after audit.
 """
 
 

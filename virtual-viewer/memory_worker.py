@@ -13,6 +13,26 @@ from pathology_trial import ASSET_TYPES, configured_image, execute
 from pathology_worker_receipt import CURRENT_REVISION
 
 
+def validate_model_assets(method, method_run, model, assets, roots):
+    assets = [Path(path).resolve(strict=True) for path in assets]
+    model = Path(model).resolve(strict=True)
+    roots = [Path(path).resolve(strict=True) for path in roots]
+    need(
+        all(path.is_file() and path.suffix in ASSET_TYPES for path in assets),
+        "Model assets must be explicit weight/config/code files",
+    )
+    need(model in assets, "Frozen inference model must be an explicit --model-asset")
+    declared = method.get("inference_assets")
+    if declared is not None:
+        expected = {receipt(method_run, ref).resolve() for ref in declared}
+        need(
+            set(assets) == expected,
+            "Model assets must exactly match the frozen plan's inference_assets",
+        )
+        need(not roots, "Declared inference assets do not use --model-root directories")
+    return assets
+
+
 def method_preflight(method_run, adapter, stage="experiment"):
     """Fail before reading captures or starting a model; use the live registry."""
     from pathology_method_gate import check, DEFAULT_REGISTRY, require_task_intake
@@ -75,12 +95,8 @@ def main():
         "Keep trial outputs inside the method run and outside the memory bundle",
     )
     assets = [path.resolve(strict=True) for path in args.model_asset]
-    need(
-        all(path.is_file() and path.suffix in ASSET_TYPES for path in assets),
-        "Model assets must be explicit weight/config/code files",
-    )
-    need(model in assets, "Frozen inference model must be an explicit --model-asset")
     roots = [path.resolve(strict=True) for path in args.model_root]
+    validate_model_assets(method, method_run, model, assets, roots)
     for root in roots:
         need(
             root.is_dir()

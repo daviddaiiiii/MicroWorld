@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "pathology_harness" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pathology_harness"))
 import benchmark_sessions as benchmark
+import benchmark_bridge
 import build_catalog
 import harness
 from pathology_intake import routing_errors
@@ -61,6 +62,15 @@ class HarnessTests(unittest.TestCase):
                       prompts)
         self.assertIn("report the sealed study root path", prompts)
         self.assertIn("report the sealed study root", guide)
+        self.assertIn("inference_assets", guide)
+        self.assertIn("predict-agent", prompts)
+        self.assertIn("Prompt 1B — Agent-Only session", prompts)
+        self.assertIn("Local paths: allowed paths are INPUT_DIRECTORY, OUTPUT_DIRECTORY", prompts)
+        self.assertIn("Direct-dataset benchmarks", prompts)
+        self.assertIn("prediction-safe training fold", prompts)
+        self.assertIn("evaluation annotation directory is separate and denied", prompts)
+        self.assertNotIn("do not reference local directories beyond", prompts)
+        self.assertIn("separate fresh session", prompts)
 
     def test_required_documents_include_each_skill_and_source(self):
         scales = ["structure", "cell", "wsi"]
@@ -263,7 +273,16 @@ class BlindedTests(unittest.TestCase):
             self.assertEqual(first["model"], "selected-model")
             self.assertNotIn("method_run", first)
             self.assertNotIn("private PNG metadata", json.dumps(first))
-            self.assertEqual(len(benchmark.audit(self.root, self.registry)["runs"]), 2)
+            audit = benchmark.audit(self.root, self.registry)
+            self.assertEqual(len(audit["runs"]), 2)
+            self.assertEqual(audit["replicates"], ["first", "second"])
+            self.assertEqual(
+                [(item["case"], item["mode"], item["kind"]) for item in audit["variants"]],
+                [("first", "full_harness", "same_case_variant"),
+                 ("first", "model_only", "same_case_variant"),
+                 ("second", "full_harness", "same_case_variant"),
+                 ("second", "model_only", "same_case_variant")],
+            )
             seal_path = self.root / "second/sealed.json"
             seal = json.loads(seal_path.read_text())
             seal["response_ids"] = ["one"]
@@ -273,6 +292,128 @@ class BlindedTests(unittest.TestCase):
             (self.root / "first/prediction.json").write_text("{}")
             with self.assertRaisesRegex(ValueError, "hash mismatch"):
                 benchmark.audit(self.root, self.registry)
+
+    def test_agent_only_run_is_worker_free_and_audited(self):
+        study = self.base / "agent-study"
+        design = benchmark.init(study, {**self.plan, "runs": [], "agent_runs": ["ao"]}, self.status)
+        model = Mock(side_effect=[self.response("ao-one", view="detail"),
+                                  self.response("ao-two", prediction={"objects": ["ao"]})])
+        sealed = benchmark.predict_agent(study, "ao", self.assets, status=self.status, send=model)
+        payloads = [call.args[0] for call in model.call_args_list]
+        self.assertEqual(payloads[0]["model"], "selected-model")
+        for payload in payloads:
+            self.assertNotIn("worker_prediction", payload)
+            self.assertNotIn("instructions", payload)
+            self.assertNotIn("method_run", payload)
+            self.assertEqual(payload["tools"], [])
+        with patch.dict(os.environ, {"MICROWORLD_PREDICTION_PROVIDER": "test-provider"}):
+            request = benchmark.chat_request(payloads[0])
+        self.assertFalse(request["store"])
+        self.assertEqual(request["messages"][1]["content"][1]["type"], "image_url")
+        self.assertEqual(sealed["mode"], "agent_only")
+        self.assertFalse({"worker", "worker_prediction", "worker_result", "method_run"} & set(sealed))
+        report = benchmark.audit(study, self.registry)
+        self.assertEqual(report["design_sha256"], design)
+        self.assertEqual([item["mode"] for item in report["variants"]], ["agent_only"])
+        self.assertEqual(report["variants"][0]["case"], "ao")
+        self.assertEqual(report["variants"][0]["kind"], "same_case_variant")
+        self.assertEqual(report["replicates"], ["ao"])
+        with self.assertRaisesRegex(ValueError, "Unknown run"):
+            benchmark.predict_agent(study, "missing", self.assets, status=self.status, send=model)
+
+    def test_worker_forwards_all_declared_inference_assets(self):
+        method = self.methods["first"]
+        adapter = method / "adapter.py"
+        adapter.write_text("pass")
+        weights = method / "weights.pt"
+        weights.write_bytes(b"weights")
+        encoder = method / "encoder.json"
+        encoder.write_text("{}")
+        frozen_path = method / "method_plan.frozen.json"
+        frozen = json.loads(frozen_path.read_text())
+        frozen["plan"]["inference_adapter"] = self.ref(adapter)
+        frozen["plan"]["inference_model"] = self.ref(weights)
+        frozen["plan"]["inference_assets"] = [self.ref(weights), self.ref(encoder)]
+        frozen_path.write_text(json.dumps(frozen))
+        bundle = method / "bundle"
+        bundle.mkdir()
+        write_new(bundle / "receipt.json", {})
+        with patch.object(benchmark.subprocess, "run") as run:
+            benchmark.worker(self.root, "first", method, bundle, method / "out")
+        command = run.call_args.args[0]
+        assets = [command[index + 1] for index, value in enumerate(command) if value == "--model-asset"]
+        self.assertEqual(set(assets), {str(weights.resolve()), str(encoder.resolve())})
+        self.assertNotIn("--model-root", command)
+
+    def test_loopback_bridge_is_stateless_and_maps_model_ids(self):
+        with tempfile.TemporaryDirectory() as folder:
+            token = Path(folder) / "token"
+            token.write_text("secret-token")
+            client_token = Path(folder) / "client-token"
+            client_token.write_text("client-secret")
+            config_path = Path(folder) / "bridge.json"
+            config_path.write_text(json.dumps({
+                "host": "127.0.0.1", "port": 8765,
+                "upstream": "https://provider.example/v1",
+                "models": {"tokenhub/deepseek-v4.1-flash-1214": "deepseek-v4.1-flash-1214"},
+                "token_file": str(token), "token_env": None,
+                "client_token_file": str(client_token), "client_token_env": None,
+            }))
+            config = benchmark_bridge.load_config(config_path)
+            benchmark_bridge.authorize_client(config, "Bearer client-secret")
+            with self.assertRaisesRegex(ValueError, "Unauthorized"):
+                benchmark_bridge.authorize_client(config, "Bearer wrong")
+            payload = {
+                "model": "tokenhub/deepseek-v4.1-flash-1214", "store": False, "stream": False,
+                "messages": [{"role": "system", "content": "policy"},
+                             {"role": "user", "content": "fresh request"}],
+            }
+            url, body, headers = benchmark_bridge.prepare_request(config, payload)
+            self.assertEqual(url, "https://provider.example/v1/chat/completions")
+            self.assertEqual(body["model"], "deepseek-v4.1-flash-1214")
+            self.assertFalse(body["store"])
+            self.assertEqual(headers["Authorization"], "Bearer secret-token")
+
+            class Response:
+                def __enter__(self):
+                    return __import__("io").BytesIO(json.dumps({
+                        "id": "upstream-1", "model": "deepseek-v4.1-flash-1214",
+                        "choices": [{"finish_reason": "stop", "message": {"content": "{}"}}],
+                    }).encode())
+
+                def __exit__(self, *args):
+                    return False
+
+            class Opener:
+                def open(self, request, timeout=0):
+                    self.request = request
+                    return Response()
+
+            opener = Opener()
+            result = benchmark_bridge.proxy(config, payload, opener=opener)
+            self.assertEqual(result["model"], payload["model"])
+            sent = json.loads(opener.request.data)
+            self.assertEqual(sent["model"], "deepseek-v4.1-flash-1214")
+            self.assertEqual(opener.request.get_header("Authorization"), "Bearer secret-token")
+
+            with self.assertRaisesRegex(ValueError, "not configured"):
+                benchmark_bridge.prepare_request(config, {**payload, "model": "other/model"})
+            missing_client = Path(folder) / "missing-client.json"
+            missing_client.write_text(json.dumps({
+                key: value for key, value in config.items()
+                if key not in ("client_token_file", "client_token_env")
+            }))
+            with self.assertRaisesRegex(ValueError, "client token"):
+                benchmark_bridge.load_config(missing_client)
+            for change in (
+                {"tools": []},
+                {"messages": [{"role": "user", "content": "one"},
+                              {"role": "assistant", "content": "history"},
+                              {"role": "user", "content": "two"}]},
+                {"stream": True},
+            ):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    benchmark_bridge.prepare_request(config, {**payload, **change})
 
     def test_legacy_method_requires_verified_current_route(self):
         study = benchmark.design(self.root)

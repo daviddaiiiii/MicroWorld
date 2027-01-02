@@ -245,6 +245,7 @@ def execute(
             "source_digest": source,
             "adapter_sha256": adapter_sha,
             "inference_model_sha256": model_sha,
+            "inference_asset_sha256": sorted({filehash(path) for path in assets}),
             "memory_receipt_sha256": input_sha,
             "input_receipt": {
                 "path": str((bundle / "receipt.json").relative_to(method_run)),
